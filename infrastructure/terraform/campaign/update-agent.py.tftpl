@@ -1,0 +1,28 @@
+python3 - <<'SISTEC_AGENT'
+import base64
+import fcntl
+import json
+import os
+from pathlib import Path
+
+payload = json.loads(base64.b64decode('${payload}'))
+with open('/var/lib/sistec/deploy.lock', 'a') as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    decoded = {name: base64.b64decode(entry['content'], validate=True) for name, entry in payload.items()}
+    # Reject an invalid update before replacing any installed file.
+    for name, contents in decoded.items():
+        if name.endswith('.py'):
+            compile(contents, name, 'exec')
+        else:
+            json.loads(contents)
+    for name, contents in decoded.items():
+        path = Path(name)
+        pending = path.with_suffix(path.suffix + '.pending')
+        descriptor = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, payload[name]['mode'])
+        with os.fdopen(descriptor, 'wb') as stream:
+            stream.write(contents)
+            stream.flush()
+            os.fsync(stream.fileno())
+        pending.chmod(payload[name]['mode'])
+        pending.replace(path)
+SISTEC_AGENT

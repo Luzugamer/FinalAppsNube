@@ -23,6 +23,10 @@ variables {
 run "safe_campaign_defaults" {
   command = plan
   assert {
+    condition     = aws_instance.app.user_data_replace_on_change == false
+    error_message = "Agent updates must not replace the application host."
+  }
+  assert {
     condition     = aws_db_instance.main.publicly_accessible == false && aws_db_instance.main.storage_encrypted && !aws_db_instance.main.multi_az
     error_message = "RDS must be private, encrypted and Single-AZ for this campaign."
   }

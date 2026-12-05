@@ -225,7 +225,9 @@ def activate_release(cfg: dict, value: dict, manifest: dict, release: Path, chec
         backup(cfg, value, commit)
         write_environment(cfg, value, manifest)
         compose(release, "config", "--quiet")
-        compose(release, "--profile", "initialize", "run", "--rm", "--no-deps", "--no-build", "initialize")
+        # Compose v2 run has no --no-build flag. The cloud overlay requires the
+        # verified local image (pull_policy: never); run only builds with --build.
+        compose(release, "--profile", "initialize", "run", "--rm", "--no-deps", "--pull", "never", "initialize")
         grant_runtime(cfg, value)
         compose(release, "up", "-d", "--no-build", "--wait", "redis")
         compose(release, "up", "-d", "--no-deps", "--no-build", "--wait", "--wait-timeout", "180", "--scale", "backend=2", "backend", "gateway")

@@ -30,7 +30,9 @@ resource "aws_instance" "app" {
     common = base64encode(file("${path.module}/../../../scripts/deployment/common.py")),
     agent  = base64encode(file("${path.module}/../../../scripts/deployment/deploy.py"))
   }))
-  user_data_replace_on_change = true
+  # Bootstrap updates may stop/start this host; never replace its local state.
+  # The SSM document installs the current agent/configuration before each release.
+  user_data_replace_on_change = false
   metadata_options {
     http_tokens                 = "required"
     http_put_response_hop_limit = 2 # Instance role credentials must reach the nonroot Docker containers.
@@ -78,11 +80,8 @@ resource "aws_route53_record" "app" {
   ttl     = 60
   records = [aws_eip.app.public_ip]
 }
-resource "aws_ssm_document" "deploy" {
-  name            = "${var.name}-deploy"
-  document_type   = "Command"
-  document_format = "JSON"
-  content = jsonencode({
+locals {
+  deploy_document = jsonencode({
     schemaVersion = "2.2", description = "Install a verified SisTec release without arbitrary shell input",
     parameters = {
       Commit   = { type = "String", allowedPattern = "^[0-9a-f]{40}$" },
@@ -91,8 +90,31 @@ resource "aws_ssm_document" "deploy" {
     mainSteps = [{
       action = "aws:runShellScript", name = "deploy", inputs = {
         timeoutSeconds = "3600",
-        runCommand     = ["cloud-init status --wait >/dev/null && python3 /opt/sistec/agent/deploy.py --commit '{{Commit}}' --sha256 '{{Checksum}}'"]
+        runCommand = [
+          "set -eu",
+          "cloud-init status --wait >/dev/null",
+          templatefile("${path.module}/update-agent.py.tftpl", {
+            payload = base64encode(jsonencode({
+              "/etc/sistec/infrastructure.json" = { content = base64encode(jsonencode(local.runtime_config)), mode = 384 },
+              "/opt/sistec/agent/common.py"     = { content = base64encode(file("${path.module}/../../../scripts/deployment/common.py")), mode = 384 },
+              "/opt/sistec/agent/deploy.py"     = { content = base64encode(file("${path.module}/../../../scripts/deployment/deploy.py")), mode = 448 }
+            }))
+          }),
+          "python3 /opt/sistec/agent/deploy.py --commit '{{Commit}}' --sha256 '{{Checksum}}'"
+        ]
       }
     }]
   })
+}
+resource "aws_ssm_document" "deploy" {
+  name            = "${var.name}-deploy"
+  document_type   = "Command"
+  document_format = "JSON"
+  content         = local.deploy_document
+  lifecycle {
+    precondition {
+      condition     = length(local.deploy_document) < 65536
+      error_message = "The versioned deployment document must fit the SSM 64 KiB limit."
+    }
+  }
 }

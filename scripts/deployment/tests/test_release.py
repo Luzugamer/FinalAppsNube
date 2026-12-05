@@ -95,6 +95,31 @@ class ReleaseTests(unittest.TestCase):
 
 
 class DeploymentTests(unittest.TestCase):
+    def test_versioned_agent_update_validates_before_replacing_files(self):
+        template = (ROOT / "infrastructure/terraform/campaign/update-agent.py.tftpl").read_text()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config, agent = root / "config.json", root / "agent.py"
+            config.write_text('{"original":true}')
+            agent.write_text("original = True\n")
+            def install(source):
+                payload = {str(config): {"content": base64.b64encode(b'{"updated":true}').decode(), "mode": 384},
+                           str(agent): {"content": base64.b64encode(source).decode(), "mode": 448}}
+                script = template.replace("${payload}", base64.b64encode(json.dumps(payload).encode()).decode())
+                script = script.replace("'/var/lib/sistec/deploy.lock'", repr(str(root / "deploy.lock")))
+                exec(compile("\n".join(script.splitlines()[1:-1]), "update-agent", "exec"), {})
+            with self.assertRaises(SyntaxError):
+                install(b"def invalid(\n")
+            self.assertEqual(json.loads(config.read_text()), {"original": True})
+            self.assertEqual(agent.read_text(), "original = True\n")
+            install(b"updated = True\n")
+            self.assertEqual(json.loads(config.read_text()), {"updated": True})
+            self.assertEqual(agent.read_text(), "updated = True\n")
+            self.assertFalse(list(root.glob("*.pending")))
+            if sys.platform != "win32":
+                self.assertEqual(config.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(agent.stat().st_mode & 0o777, 0o700)
+
     def test_cloud_init_is_valid_and_fits_the_ec2_userdata_limit(self):
         template = (ROOT / "infrastructure/terraform/campaign/cloud-init.yml.tftpl").read_text()
         source = {"agent": (ROOT / "scripts/deployment/deploy.py").read_bytes(),
@@ -197,6 +222,8 @@ class DeploymentTests(unittest.TestCase):
             def compose(directory, *arguments):
                 calls.append((directory, arguments))
                 if "initialize" in arguments:
+                    self.assertNotIn("--no-build", arguments)
+                    self.assertIn("--pull", arguments)
                     environment.write_text("new-configuration")
                     raise RuntimeError("Simulated initialization failure")
                 return Mock(stdout=b"")
