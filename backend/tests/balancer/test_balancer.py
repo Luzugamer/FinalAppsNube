@@ -216,20 +216,23 @@ def test_sse_is_not_buffered_and_cross_process_notices_keep_company_isolation(bu
 
 def test_new_requests_continue_after_one_replica_stops_and_it_can_rejoin(business_case):
     case = business_case
-    try:
-        control("stop")
-        instances = {json_response(case.client.get("/__test/context", headers=case.actor("A").headers))["instance"] for _ in range(8)}
-        assert len(instances) == 1
-        assert case.client.get(f"/api/services/{order(case,'B')}", headers=case.actor("A").headers).status_code == 404
-    finally:
-        control("start")
-    deadline = monotonic() + 20
-    seen = set()
-    while monotonic() < deadline and len(seen) != 2:
-        response = case.client.get("/__test/context", headers=case.actor("A").headers)
-        if response.status_code == 200: seen.add(response.json()["instance"])
-        sleep(0.1)
-    assert len(seen) == 2
+    # Repeated membership changes exercise the DNS update/connect-timeout race.
+    # Each client GET must succeed directly; the test adds no client retries.
+    for _ in range(3):
+        try:
+            control("stop")
+            instances = {json_response(case.client.get("/__test/context", headers=case.actor("A").headers))["instance"] for _ in range(8)}
+            assert len(instances) == 1
+            assert case.client.get(f"/api/services/{order(case,'B')}", headers=case.actor("A").headers).status_code == 404
+        finally:
+            control("start")
+        deadline = monotonic() + 20
+        seen = set()
+        while monotonic() < deadline and len(seen) != 2:
+            response = case.client.get("/__test/context", headers=case.actor("A").headers)
+            if response.status_code == 200: seen.add(response.json()["instance"])
+            sleep(0.1)
+        assert len(seen) == 2
 
 
 def test_dns_refresh_recovers_a_recreated_replica_with_a_different_ip(business_case):

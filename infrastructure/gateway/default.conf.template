@@ -21,7 +21,7 @@ server {
     add_header X-Request-ID $sistec_request_id always;
     # Diagnostics are enabled only in the guarded, disposable test topology.
     add_header X-SisTec-Upstream $sistec_upstream always;
-    error_page 418 = @write_api;
+    recursive_error_pages off;
     proxy_http_version 1.1;
     proxy_set_header Connection "";
     proxy_set_header Host $http_host;
@@ -40,11 +40,23 @@ server {
     location = /gateway/health { access_log off; return 200 '{"status":"alive"}'; }
     location = /metrics { return 404; }
     location / {
+        error_page 418 = @write_api;
+        # A DNS membership change can invalidate an in-flight upstream peer list.
+        # Re-enter once with a fresh list, only before a safe read has responded.
+        error_page 502 504 = @read_failover;
+        proxy_intercept_errors on;
         if ($request_method !~ "^(GET|HEAD|OPTIONS)$") { return 418; }
         proxy_next_upstream error timeout http_502 http_503 http_504;
         proxy_next_upstream_tries 2;
         proxy_next_upstream_timeout 4s;
         proxy_pass http://sistec_api;
+    }
+    location @read_failover {
+        if ($request_method !~ "^(GET|HEAD|OPTIONS)$") { return 502; }
+        proxy_pass http://sistec_api;
+        proxy_next_upstream error timeout http_502 http_503 http_504;
+        proxy_next_upstream_tries 2;
+        proxy_next_upstream_timeout 4s;
     }
     location @write_api {
         proxy_pass http://sistec_api;
