@@ -10,7 +10,8 @@ def log_audit(
     entidad_id: Optional[int],
     descripcion: str,
     empresa_id: Optional[int] = None
-):
+) -> Audit:
+    """Stage an audit record; the business operation owns commit and rollback."""
     audit_entry = Audit(
         empresa_id=empresa_id,
         usuario_id=usuario_id,
@@ -20,4 +21,4 @@ def log_audit(
         descripcion=descripcion
     )
     db.add(audit_entry)
-    db.commit()
+    return audit_entry

@@ -1,9 +1,11 @@
+from decimal import Decimal
 from datetime import datetime, timezone
 from typing import Optional
 from sqlalchemy import String, DateTime, ForeignKey, Integer, Numeric, Enum as SQLEnum, Index
 import enum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.session import Base
+from app.db.value_rules_v1 import value_constraints
 
 class PaymentMethod(str, enum.Enum):
     EFECTIVO = "EFECTIVO"
@@ -21,12 +23,13 @@ class Payment(Base):
     __tablename__ = "payments"
     __table_args__ = (
         Index("ix_payments_empresa_id_id", "empresa_id", "id"),
+        *value_constraints("payments"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     empresa_id: Mapped[int] = mapped_column(Integer, ForeignKey("companies.id", ondelete="CASCADE"), nullable=False, index=True)
     servicio_id: Mapped[int] = mapped_column(ForeignKey("services.id", ondelete="CASCADE"), nullable=False, index=True)
-    monto: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False)
+    monto: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
     metodo_pago: Mapped[PaymentMethod] = mapped_column(SQLEnum(PaymentMethod), nullable=False)
     estado: Mapped[PaymentStatus] = mapped_column(SQLEnum(PaymentStatus), nullable=False, default=PaymentStatus.PAGADO, index=True)
     fecha: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)

@@ -17,6 +17,7 @@ import { Layout } from "./components/Layout";
 import { hasModulePermission } from "./utils/permissions";
 
 import { Login } from "./pages/Login";
+import { AccountSecurity } from "./pages/AccountSecurity";
 import { Dashboard } from "./pages/Dashboard";
 import { Services } from "./pages/Services";
 import { Clients } from "./pages/Clients";
@@ -127,6 +128,7 @@ export default function App() {
               index
               element={<Dashboard />}
             />
+            <Route path="mi-cuenta/seguridad" element={<AccountSecurity />} />
 
 
             {/* =========================

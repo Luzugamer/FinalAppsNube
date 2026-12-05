@@ -1,0 +1,10 @@
+{
+	admin off
+	http_port 8080
+	https_port 8443
+}
+{$SITE_DOMAIN} {
+	reverse_proxy gateway:8080 {
+		flush_interval -1
+	}
+}

@@ -1,0 +1,48 @@
+# Only the cloud release agent uses this overlay. Local environments stay unchanged.
+services:
+  initialize:
+    pull_policy: never
+  backend:
+    pull_policy: never
+  redis:
+    pull_policy: never
+  gateway:
+    pull_policy: never
+    ports: !reset []
+    volumes: !reset []
+    environment:
+      NGINX_ENVSUBST_TEMPLATE_DIR: /etc/nginx/cloud-templates
+      NGINX_ENVSUBST_FILTER: PUBLIC_ORIGIN|PRODUCTION_PROXY_PREFIX
+      PRODUCTION_PROXY_PREFIX: ${PRODUCTION_PROXY_PREFIX:-172.29.244}
+  edge:
+    image: ${EDGE_IMAGE:?Configure the Caddy image}
+    pull_policy: never
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp:uid=1000,gid=1000,mode=0700,size=16m]
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:?Configure the public hostname}
+    volumes:
+      - ./infrastructure/deployment/Caddyfile:/etc/caddy/Caddyfile:ro
+      - edge_data:/data
+      - edge_config:/config
+    ports: ["80:8080", "443:8443"]
+    networks:
+      proxy: {ipv4_address: "${PRODUCTION_PROXY_PREFIX:-172.29.244}.3"}
+    depends_on:
+      gateway: {condition: service_healthy}
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}
+    mem_limit: 128m
+  prometheus:
+    pull_policy: never
+  grafana:
+    pull_policy: never
+  node-exporter:
+    pull_policy: never
+volumes:
+  edge_data:
+  edge_config:

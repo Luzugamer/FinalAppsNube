@@ -1,12 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 from app.main import app
-from app.core.config import settings
-
-pytestmark = pytest.mark.skipif(
-    not settings.DATABASE_URL.endswith("/siges_test"),
-    reason="Requires the isolated siges_test database",
-)
+pytestmark = pytest.mark.integration
 
 client = TestClient(app)
 

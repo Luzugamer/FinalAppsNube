@@ -24,6 +24,8 @@ export function ImageUploadControl({ value, onChange, empresaId, label = "Foto /
   const [qrUrl, setQrUrl] = useState("");
   const [qrImage, setQrImage] = useState("");
   const [sessionStatus, setSessionStatus] = useState("PENDING");
+  const [sessionError, setSessionError] = useState("");
+  const [captureInProgress, setCaptureInProgress] = useState(false);
 
   // Subida directa de archivo desde la PC
   const handleFileSelect = async (e) => {
@@ -47,7 +49,6 @@ export function ImageUploadControl({ value, onChange, empresaId, label = "Foto /
 
       onChange(res.data.url);
     } catch (err) {
-      console.error("Error al subir archivo:", err);
       alert(err.response?.data?.detail || "Error al subir la imagen");
     } finally {
       setUploading(false);
@@ -63,6 +64,8 @@ export function ImageUploadControl({ value, onChange, empresaId, label = "Foto /
       const sid = res.data.session_id;
       setSessionId(sid);
       setSessionStatus("PENDING");
+      setSessionError("");
+      setCaptureInProgress(false);
 
       // Construir URL móvil basada en el host actual de la laptop
       const hostname = window.location.hostname;
@@ -72,8 +75,7 @@ export function ImageUploadControl({ value, onChange, empresaId, label = "Foto /
       setQrUrl(mobileAppUrl);
       setIsQrModalOpen(true);
     } catch (err) {
-      console.error("Error iniciando sesión QR:", err);
-      alert("No se pudo generar la sesión para el celular.");
+      alert(err.response?.data?.detail || "No se pudo generar la sesión para el celular.");
     } finally {
       setUploading(false);
     }
@@ -82,11 +84,25 @@ export function ImageUploadControl({ value, onChange, empresaId, label = "Foto /
   // Escuchar el estado de la sesión QR mediante Polling en segundo plano
   useEffect(() => {
     let interval = null;
+    let stopped = false;
+    let busy = false;
+    let failures = 0;
+    let expiry = null;
 
-    if (isQrModalOpen && sessionId && sessionStatus === "PENDING") {
+    if (isQrModalOpen && sessionId && ["PENDING", "UPLOADING"].includes(sessionStatus)) {
+      expiry = setTimeout(() => {
+        setSessionError("La sesión de captura expiró. Genera otro QR.");
+        setSessionStatus("ERROR");
+        clearInterval(interval);
+      }, 10 * 60 * 1000);
       interval = setInterval(async () => {
+        if (busy || stopped) return;
+        busy = true;
         try {
           const res = await api.get(`/uploads/session/${sessionId}`);
+          if (stopped) return;
+          failures = 0;
+          setCaptureInProgress(res.data.status === "UPLOADING");
           if (res.data.status === "COMPLETED" && res.data.photo_url) {
             setSessionStatus("COMPLETED");
             onChange(res.data.photo_url);
@@ -95,14 +111,25 @@ export function ImageUploadControl({ value, onChange, empresaId, label = "Foto /
               setIsQrModalOpen(false);
             }, 1200);
           }
+          // Keep polling while the other process writes the photograph.
         } catch (err) {
-          console.error("Error verificando sesión QR:", err);
+          if (stopped) return;
+          failures += 1;
+          if ([401, 403, 404, 409, 410, 503].includes(err.response?.status) || failures >= 3) {
+            setSessionError(err.response?.data?.detail || "No se pudo consultar la captura. Genera otro QR.");
+            setSessionStatus("ERROR");
+            clearInterval(interval);
+          }
+        } finally {
+          busy = false;
         }
       }, 1500);
     }
 
     return () => {
+      stopped = true;
       if (interval) clearInterval(interval);
+      if (expiry) clearTimeout(expiry);
     };
   }, [isQrModalOpen, sessionId, sessionStatus, onChange]);
 
@@ -234,7 +261,15 @@ export function ImageUploadControl({ value, onChange, empresaId, label = "Foto /
               </button>
             </div>
 
-            {sessionStatus === "COMPLETED" ? (
+            {sessionStatus === "ERROR" ? (
+              <div className="space-y-4 py-4">
+                <p role="alert" className="text-sm text-red-700">{sessionError}</p>
+                <button type="button" onClick={handleOpenQrModal} disabled={uploading}
+                  className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
+                  Generar otro QR
+                </button>
+              </div>
+            ) : sessionStatus === "COMPLETED" ? (
               <div className="py-6 space-y-3">
                 <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-100 text-emerald-600 animate-bounce">
                   <CheckCircle2 className="h-10 w-10" />
@@ -272,7 +307,7 @@ export function ImageUploadControl({ value, onChange, empresaId, label = "Foto /
                     <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-indigo-400 opacity-75"></span>
                     <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-indigo-600"></span>
                   </span>
-                  Esperando foto desde el celular...
+                  {captureInProgress ? "Guardando fotografía..." : "Esperando foto desde el celular..."}
                 </div>
 
                 <div className="text-[11px] text-slate-400 truncate">

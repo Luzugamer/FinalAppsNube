@@ -1,0 +1,11 @@
+**
+!frontend/
+!frontend/**
+frontend/node_modules
+frontend/dist
+frontend/.env
+frontend/.env.*
+!infrastructure/
+!infrastructure/gateway/
+!infrastructure/gateway/nginx.conf
+!infrastructure/gateway/production.conf.template

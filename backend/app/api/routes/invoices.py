@@ -1,4 +1,4 @@
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 from typing import List
 from io import BytesIO
 from xml.sax.saxutils import escape
@@ -22,22 +22,21 @@ from reportlab.platypus import (
 )
 
 from app.db.session import get_db
-from app.models.client import Client
 from app.models.invoice import (
     Invoice,
-    InvoiceItem,
     InvoiceStatus,
 )
-from app.models.service import Service, ServiceStatus
 from app.schemas.invoice import (
     InvoiceCreate,
     InvoiceListResponse,
     InvoiceResponse,
 )
 from app.models.user import User
-from app.api.deps import get_current_user, check_permission
+from app.api.deps import check_permission
 from app.api.tenant import tenant_query
-from app.services.audit_service import log_audit
+from app.services import invoice_service
+from app.services.financial import money
+from app.services.errors import OperationError
 
 
 router = APIRouter()
@@ -47,31 +46,8 @@ router = APIRouter()
 # UTILIDADES
 # ============================================================
 
-def money(value) -> Decimal:
-    return Decimal(str(value or 0)).quantize(
-        Decimal("0.01"),
-        rounding=ROUND_HALF_UP,
-    )
 
 
-def get_next_invoice_number(
-    db: Session,
-    tipo_comprobante,
-    serie: str,
-    empresa_id: int
-) -> int:
-    query = db.query(Invoice).filter(
-        Invoice.tipo_comprobante == tipo_comprobante,
-        Invoice.serie == serie,
-        Invoice.empresa_id == empresa_id,
-    )
-        
-    ultimo = query.order_by(Invoice.numero.desc()).first()
-
-    if not ultimo:
-        return 1
-
-    return ultimo.numero + 1
 
 
 def safe_text(value) -> str:
@@ -148,147 +124,10 @@ def create_invoice(
     db: Session = Depends(get_db),
     current_user: User = Depends(check_permission("comprobantes", "crear")),
 ):
-    srv_query = db.query(Service).options(joinedload(Service.items)).filter(Service.id == invoice_in.servicio_id)
-    srv_query = tenant_query(srv_query, Service, current_user)
-        
-    service = srv_query.first()
-
-    if not service:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Servicio no encontrado",
-        )
-    empresa_id = service.empresa_id
-
-    if service.estado == ServiceStatus.CANCELADO:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                "No se puede emitir un comprobante "
-                "para un servicio cancelado"
-            ),
-        )
-
-    existing_invoice = (
-        db.query(Invoice)
-        .filter(Invoice.servicio_id == service.id)
-        .first()
-    )
-
-    if existing_invoice:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                f"El servicio #{service.id} ya tiene "
-                f"el comprobante #{existing_invoice.id}"
-            ),
-        )
-
-    client = (
-        db.query(Client)
-        .filter(Client.id == service.cliente_id, Client.empresa_id == empresa_id)
-        .first()
-    )
-
-    if not client:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Cliente no encontrado",
-        )
-
-    mano_de_obra = money(service.monto)
-
-    total_productos = money(
-        sum(
-            money(item.subtotal)
-            for item in (service.items or [])
-        )
-    )
-
-    total = money(
-        mano_de_obra + total_productos
-    )
-
-    serie = invoice_in.serie.strip().upper()
-
-    numero = get_next_invoice_number(
-        db,
-        invoice_in.tipo_comprobante,
-        serie,
-        empresa_id
-    )
-
-    cliente_nombre = (
-        f"{client.nombres} {client.apellidos}"
-    ).strip()
-
-    invoice = Invoice(
-        empresa_id=empresa_id,
-        servicio_id=service.id,
-        cliente_id=client.id,
-        usuario_id=current_user.id,
-        tipo_comprobante=invoice_in.tipo_comprobante,
-        serie=serie,
-        numero=numero,
-        cliente_nombre=cliente_nombre,
-        cliente_documento=client.documento,
-        cliente_direccion=client.direccion,
-        subtotal=total,
-        total=total,
-        estado=InvoiceStatus.EMITIDO,
-        observaciones=invoice_in.observaciones,
-    )
-
-    db.add(invoice)
-    db.flush()
-
-    # Mano de obra / servicio
-    if mano_de_obra > Decimal("0.00"):
-        db.add(
-            InvoiceItem(
-                empresa_id=empresa_id,
-                comprobante_id=invoice.id,
-                producto_id=None,
-                concepto=f"Servicio - {service.tipo_servicio}",
-                cantidad=Decimal("1.00"),
-                precio_unitario=mano_de_obra,
-                subtotal=mano_de_obra,
-            )
-        )
-
-    # Productos utilizados
-    for item in service.items or []:
-        db.add(
-            InvoiceItem(
-                empresa_id=empresa_id,
-                comprobante_id=invoice.id,
-                producto_id=item.producto_id,
-                concepto=f"Producto #{item.producto_id}",
-                cantidad=money(item.cantidad),
-                precio_unitario=money(item.precio_unitario),
-                subtotal=money(item.subtotal),
-            )
-        )
-
-    log_audit(
-        db,
-        usuario_id=current_user.id,
-        empresa_id=empresa_id,
-        accion="EMITIR_COMPROBANTE",
-        entidad="Invoice",
-        entidad_id=invoice.id,
-        descripcion=(
-            f"Comprobante {invoice.tipo_comprobante.value} "
-            f"{invoice.serie}-{invoice.numero} emitido "
-            f"para servicio #{service.id} "
-            f"por S/ {total:.2f}"
-        ),
-    )
-
-    db.commit()
-    db.refresh(invoice)
-
-    return invoice
+    try:
+        return invoice_service.create_invoice(db, invoice_in, current_user)
+    except OperationError as error:
+        raise HTTPException(status_code=error.status_code, detail=error.detail) from error
 
 
 # ============================================================
@@ -304,42 +143,10 @@ def cancel_invoice(
     db: Session = Depends(get_db),
     current_user: User = Depends(check_permission("comprobantes", "editar")),
 ):
-    query = db.query(Invoice).options(joinedload(Invoice.detalles)).filter(Invoice.id == invoice_id)
-    query = tenant_query(query, Invoice, current_user)
-        
-    invoice = query.first()
-
-    if not invoice:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Comprobante no encontrado",
-        )
-
-    if invoice.estado == InvoiceStatus.ANULADO:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="El comprobante ya está anulado",
-        )
-
-    invoice.estado = InvoiceStatus.ANULADO
-
-    log_audit(
-        db,
-        usuario_id=current_user.id,
-        empresa_id=invoice.empresa_id,
-        accion="ANULAR_COMPROBANTE",
-        entidad="Invoice",
-        entidad_id=invoice.id,
-        descripcion=(
-            f"Comprobante {invoice.tipo_comprobante.value} "
-            f"{invoice.serie}-{invoice.numero} anulado"
-        ),
-    )
-
-    db.commit()
-    db.refresh(invoice)
-
-    return invoice
+    try:
+        return invoice_service.cancel_invoice(db, invoice_id, current_user)
+    except OperationError as error:
+        raise HTTPException(status_code=error.status_code, detail=error.detail) from error
 
 
 # ============================================================

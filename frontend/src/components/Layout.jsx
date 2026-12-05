@@ -2,12 +2,13 @@ import React, { useState } from "react";
 import { Outlet } from "react-router-dom";
 import { Sidebar } from "./Sidebar";
 import { Navbar } from "./Navbar";
+import { LiveProvider } from "../context/LiveContext";
 
 export function Layout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   return (
-    <div className="min-h-screen bg-slate-50">
+    <LiveProvider><div className="min-h-screen bg-slate-50">
 
       <Sidebar
         open={sidebarOpen}
@@ -27,6 +28,6 @@ export function Layout() {
         </main>
 
       </div>
-    </div>
+    </div></LiveProvider>
   );
 }

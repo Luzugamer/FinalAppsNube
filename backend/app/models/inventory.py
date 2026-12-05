@@ -4,6 +4,7 @@ from sqlalchemy import String, DateTime, ForeignKey, Integer, Enum as SQLEnum, I
 import enum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.session import Base
+from app.db.value_rules_v1 import value_constraints
 
 class MovementType(str, enum.Enum):
     ENTRADA = "ENTRADA"
@@ -13,6 +14,7 @@ class InventoryMovement(Base):
     __tablename__ = "inventory_movements"
     __table_args__ = (
         Index("ix_inventory_movements_empresa_id_id", "empresa_id", "id"),
+        *value_constraints("inventory_movements"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)

@@ -22,6 +22,14 @@ export const AuthProvider = ({ children }) => {
 
   const [loading, setLoading] = useState(false);
 
+  const applySession = (userData) => {
+    if (!userData?.access_token) throw new Error("La respuesta no contiene una sesión válida.");
+    localStorage.setItem("token", userData.access_token);
+    localStorage.setItem("user", JSON.stringify(userData));
+    setUser(userData);
+    return userData;
+  };
+
   const login = async (email, password) => {
     setLoading(true);
 
@@ -32,13 +40,19 @@ export const AuthProvider = ({ children }) => {
       });
 
       const userData = res.data;
+      return userData.mfa_required ? userData : applySession(userData);
+    } finally {
+      setLoading(false);
+    }
+  };
 
-      localStorage.setItem("token", userData.access_token);
-      localStorage.setItem("user", JSON.stringify(userData));
-
-      setUser(userData);
-
-      return userData;
+  const verifyMfa = async (challengeId, code, useRecovery) => {
+    setLoading(true);
+    try {
+      const response = await api.post("/auth/mfa/verify-login", {
+        challenge_id: challengeId, code, use_recovery: useRecovery,
+      });
+      return applySession(response.data);
     } finally {
       setLoading(false);
     }
@@ -78,6 +92,8 @@ export const AuthProvider = ({ children }) => {
         user,
         setUser,
         login,
+        verifyMfa,
+        applySession,
         logout,
         loading,
         hasRole,

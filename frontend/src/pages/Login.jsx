@@ -70,7 +70,7 @@ function getErrorMessage(error) {
 }
 
 export function Login() {
-  const { user, login } = useContext(AuthContext);
+  const { user, login, verifyMfa } = useContext(AuthContext);
   const navigate = useNavigate();
 
   const [email, setEmail] = useState("");
@@ -80,6 +80,19 @@ export function Login() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [challenge, setChallenge] = useState(null);
+  const [factorCode, setFactorCode] = useState("");
+  const [useRecovery, setUseRecovery] = useState(false);
+
+  useEffect(() => {
+    if (!challenge) return undefined;
+    const timer = setTimeout(() => {
+      setChallenge(null);
+      setFactorCode("");
+      setError("La verificación expiró. Ingresa nuevamente tu contraseña.");
+    }, challenge.expires_in * 1000);
+    return () => clearTimeout(timer);
+  }, [challenge]);
 
   // Estado del carrusel
   const [currentSlide, setCurrentSlide] = useState(0);
@@ -107,7 +120,16 @@ export function Login() {
     setLoading(true);
 
     try {
-      const userData = await login(email.trim(), password);
+      const userData = challenge
+        ? await verifyMfa(challenge.challenge_id, factorCode.trim(), useRecovery)
+        : await login(email.trim(), password);
+      if (userData.mfa_required) {
+        setChallenge(userData);
+        setPassword("");
+        setFactorCode("");
+        setUseRecovery(false);
+        return;
+      }
       if (String(userData?.rol).toUpperCase() === "SUPERADMIN") {
         navigate("/superadmin", { replace: true });
       } else {
@@ -115,6 +137,10 @@ export function Login() {
       }
     } catch (err) {
       setError(getErrorMessage(err));
+      if (challenge && [409, 410, 429].includes(err.response?.status)) {
+        setChallenge(null);
+        setFactorCode("");
+      }
     } finally {
       setLoading(false);
     }
@@ -293,10 +319,10 @@ export function Login() {
                 Portal de Acceso Corporativo
               </div>
               <h1 className="mt-3 text-3xl font-extrabold text-slate-900 tracking-tight">
-                Iniciar sesión
+                {challenge ? "Verificación en dos pasos" : "Iniciar sesión"}
               </h1>
               <p className="mt-1.5 text-sm text-slate-500">
-                Ingresa tus credenciales para administrar tus servicios y equipos.
+                {challenge ? "Ingresa el código de tu aplicación autenticadora o usa un código de recuperación." : "Ingresa tus credenciales para administrar tus servicios y equipos."}
               </p>
             </div>
 
@@ -320,6 +346,7 @@ export function Login() {
               )}
 
               {/* Campo Email */}
+              {!challenge && <>
               <div>
                 <label htmlFor="email" className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-2">
                   Correo electrónico
@@ -396,9 +423,30 @@ export function Login() {
               </div>
 
               {/* Botón Iniciar Sesión */}
+              </>}
+
+              {challenge && (
+                <div className="space-y-4">
+                  <label htmlFor="mfa-code" className="block text-sm font-semibold text-slate-700">
+                    {useRecovery ? "Código de recuperación" : "Código de seis dígitos"}
+                  </label>
+                  <input id="mfa-code" autoFocus value={factorCode} autoComplete="one-time-code"
+                    inputMode={useRecovery ? "text" : "numeric"} maxLength={useRecovery ? 80 : 6}
+                    onChange={(event) => { setFactorCode(event.target.value); setError(""); }}
+                    className="h-12 w-full rounded-xl border border-slate-300 px-4 font-mono text-lg outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-200"
+                    placeholder={useRecovery ? "XXXX-XXXX-…" : "000000"} disabled={loading} />
+                  <button type="button" disabled={loading} onClick={() => { setUseRecovery(!useRecovery); setFactorCode(""); setError(""); }}
+                    className="text-sm font-semibold text-indigo-700">
+                    {useRecovery ? "Usar la aplicación autenticadora" : "Usar un código de recuperación"}
+                  </button>
+                  <p className="text-xs text-slate-500">Cada código solo puede usarse una vez. Si acabas de utilizarlo, espera al siguiente.</p>
+                  <button type="button" disabled={loading} onClick={() => { setChallenge(null); setFactorCode(""); setPassword(""); setError(""); }}
+                    className="block text-sm text-slate-600">Volver al correo y contraseña</button>
+                </div>
+              )}
               <button
                 type="submit"
-                disabled={loading}
+                disabled={loading || (challenge && !factorCode.trim())}
                 className="group relative flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 text-sm font-bold text-white shadow-lg shadow-indigo-600/25 transition-all duration-200 hover:bg-indigo-700 hover:shadow-indigo-600/35 active:scale-[0.99] disabled:opacity-70 disabled:cursor-not-allowed"
               >
                 {loading ? (
@@ -408,7 +456,7 @@ export function Login() {
                   </span>
                 ) : (
                   <span className="flex items-center gap-2">
-                    Ingresar al sistema
+                    {challenge ? "Verificar y acceder" : "Ingresar al sistema"}
                     <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
                   </span>
                 )}

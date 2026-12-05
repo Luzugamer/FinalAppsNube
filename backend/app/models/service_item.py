@@ -1,13 +1,16 @@
+from decimal import Decimal
 from datetime import datetime, timezone
 
 from sqlalchemy import DateTime, ForeignKey, Integer, Numeric
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
+from app.db.value_rules_v1 import value_constraints
 
 
 class ServiceItem(Base):
     __tablename__ = "service_items"
+    __table_args__ = value_constraints("service_items")
 
     id: Mapped[int] = mapped_column(
         Integer,
@@ -33,12 +36,12 @@ class ServiceItem(Base):
         nullable=False,
     )
 
-    precio_unitario: Mapped[float] = mapped_column(
+    precio_unitario: Mapped[Decimal] = mapped_column(
         Numeric(10, 2),
         nullable=False,
     )
 
-    subtotal: Mapped[float] = mapped_column(
+    subtotal: Mapped[Decimal] = mapped_column(
         Numeric(10, 2),
         nullable=False,
     )

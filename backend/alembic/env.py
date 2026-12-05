@@ -24,6 +24,7 @@ if str(BASE_DIR) not in sys.path:
 
 from app.db.session import Base
 from app.core.config import settings
+from app.db.connection import database_connect_args
 
 from app.models import (
     role,
@@ -38,6 +39,7 @@ from app.models import (
     audit,
     service_item,
     invoice,
+    invoice_counter,
     license,
 )
 
@@ -95,6 +97,7 @@ def run_migrations_online() -> None:
         config.get_section(config.config_ini_section),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        connect_args=database_connect_args(settings.DATABASE_URL),
     )
 
     with connectable.connect() as connection:

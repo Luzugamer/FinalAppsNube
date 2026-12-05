@@ -13,7 +13,6 @@ import {
   Settings,
   HelpCircle,
   CreditCard,
-  Bell,
   FileText,
   Building2,
   KeyRound,
@@ -131,13 +130,6 @@ const menu = [
         module: "auditoria",
       },
 
-      {
-        name: "Notificaciones",
-        path: "/notificaciones",
-        icon: Bell,
-        roles: ["ADMIN", "TECNICO", "VENDEDOR"],
-        module: "notificaciones",
-      },
     ],
   },
 ];
@@ -386,6 +378,10 @@ export function Sidebar({ open, onClose }) {
         ============================================================ */}
 
         <div className="border-t border-slate-100 px-4 pt-3">
+          <NavLink to="/mi-cuenta/seguridad" onClick={onClose}
+            className="mb-3 flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-indigo-700 hover:bg-indigo-50">
+            <ShieldCheck className="h-5 w-5" />Mi cuenta y seguridad
+          </NavLink>
 
           <div className="mb-3 rounded-xl bg-slate-50 px-3 py-2.5">
 

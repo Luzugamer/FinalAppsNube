@@ -1,0 +1,15 @@
+{
+  "FrontendPort": 5174,
+  "ApiPort": 8001,
+  "PostgresPort": 5434,
+  "BackendReplicas": 2,
+  "MonitoringEnabled": false,
+  "ElkEnabled": false,
+  "DevProxyPrefix": "172.29.242",
+  "TestProxyPrefix": "172.29.243",
+  "DevDatabasePassword": "",
+  "TestDatabasePassword": "",
+  "SecretKey": "",
+  "DevRedisPassword": "",
+  "TestRedisPassword": ""
+}

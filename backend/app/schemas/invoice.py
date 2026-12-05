@@ -2,7 +2,7 @@
 from decimal import Decimal
 from typing import List, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.invoice import InvoiceType, InvoiceStatus
 
@@ -10,8 +10,8 @@ from app.models.invoice import InvoiceType, InvoiceStatus
 class InvoiceItemCreate(BaseModel):
     producto_id: Optional[int] = None
     concepto: str = Field(min_length=1, max_length=255)
-    cantidad: Decimal = Field(gt=0)
-    precio_unitario: Decimal = Field(ge=0)
+    cantidad: Decimal = Field(gt=0, le=Decimal("99999999.99"), decimal_places=2, allow_inf_nan=False)
+    precio_unitario: Decimal = Field(ge=0, le=Decimal("99999999.99"), decimal_places=2, allow_inf_nan=False)
 
 
 class InvoiceItemResponse(BaseModel):
@@ -31,6 +31,11 @@ class InvoiceCreate(BaseModel):
     tipo_comprobante: InvoiceType
     serie: str = Field(min_length=1, max_length=10)
     observaciones: Optional[str] = None
+
+    @field_validator("serie", mode="before")
+    @classmethod
+    def normalize_series(cls, value):
+        return value.strip().upper() if isinstance(value, str) else value
 
 
 class InvoiceResponse(BaseModel):

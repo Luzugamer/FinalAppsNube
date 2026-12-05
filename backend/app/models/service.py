@@ -1,3 +1,4 @@
+from decimal import Decimal
 from datetime import datetime, timezone
 from typing import Optional, List
 import enum
@@ -13,6 +14,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.session import Base
+from app.db.value_rules_v1 import value_constraints
 
 class ServiceStatus(str, enum.Enum):
     RECIBIDO = "RECIBIDO"
@@ -30,6 +32,7 @@ class Service(Base):
         UniqueConstraint("empresa_id", "id", "cliente_id", name="uq_services_empresa_id_cliente"),
         Index("ix_services_empresa_estado", "empresa_id", "estado"),
         Index("ix_services_empresa_id_id", "empresa_id", "id"),
+        *value_constraints("services"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
@@ -41,7 +44,7 @@ class Service(Base):
     descripcion: Mapped[str] = mapped_column(String(500), nullable=False)
     diagnostico: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     estado: Mapped[ServiceStatus] = mapped_column(SQLEnum(ServiceStatus), default=ServiceStatus.RECIBIDO, nullable=False, index=True)
-    monto: Mapped[float] = mapped_column(Numeric(10, 2), default=0.00, nullable=False)
+    monto: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("0.00"), nullable=False)
     fecha_ingreso: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     fecha_estimada: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     fecha_finalizacion: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)

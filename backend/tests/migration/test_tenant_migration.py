@@ -7,16 +7,18 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import inspect, text
 
-from app.core.config import settings
 from app.db.session import Base, engine
+from app.db.startup import create_bootstrap_schema
 import app.models
+
+pytestmark = pytest.mark.migration
 
 
 def test_legacy_backfill_and_mismatch_guard():
-    if not settings.DATABASE_URL.endswith("/siges_legacy"):
-        pytest.skip("Only run migration test against siges_legacy")
-    Base.metadata.create_all(engine)
-    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    create_bootstrap_schema()
+    backend = Path(__file__).resolve().parents[2]
+    config = Config(str(backend / "alembic.ini"))
+    config.set_main_option("script_location", str(backend / "alembic"))
     with engine.begin() as connection:
         for table, constraints in {
             "clients": ["uq_clients_empresa_id"],

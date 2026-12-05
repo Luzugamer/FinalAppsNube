@@ -1,56 +1,60 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
-from app.db.session import get_db
-from app.core.security import verify_password, create_access_token
-from app.models.user import User
-from app.schemas.auth import Token, LoginRequest
-from app.services.audit_service import log_audit
+
 from app.api.deps import get_current_user
+from app.db.session import get_db
+from app.models.user import User
+from app.schemas.auth import LoginRequest, Token
+from app.schemas.mfa import EnrollmentConfirm, LoginVerification, MfaChallenge, PasswordProof
 from app.schemas.user import UserResponse
+from app.services import mfa_service
+from app.core.config import settings
 
 router = APIRouter()
 
-@router.post("/login", response_model=Token)
-def login(login_req: LoginRequest, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.email == login_req.email).first()
-    if not user or not verify_password(login_req.password, user.password_hash):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Credenciales de acceso incorrectas"
-        )
-    if not user.activo:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Usuario inactivo")
-    
-    # Si pertenece a una empresa, verificar estado activo de la empresa
-    if user.empresa_id and user.empresa and not user.empresa.activo:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="La empresa se encuentra suspendida o inactiva"
-        )
-        
-    access_token = create_access_token(subject=user.id, role=user.rol.nombre, empresa_id=user.empresa_id)
-    log_audit(
-        db,
-        usuario_id=user.id,
-        empresa_id=user.empresa_id,
-        accion="LOGIN",
-        entidad="User",
-        entidad_id=user.id,
-        descripcion=f"Inicio de sesión exitoso ({user.email})"
-    )
-    
-    return {
-        "access_token": access_token,
-        "token_type": "bearer",
-        "user_id": user.id,
-        "nombre": user.nombre,
-        "email": user.email,
-        "rol": user.rol.nombre,
-        "empresa_id": user.empresa_id,
-        "empresa_nombre": user.empresa.nombre if user.empresa else "SaaS Global",
-        "permisos": user.permisos
-    }
+
+def require_mfa_transport(request: Request):
+    if settings.APP_ENV == "production" and request.scope.get("scheme") != "https":
+        raise HTTPException(503, "Utilice HTTPS para configurar o verificar el segundo factor")
+
+
+@router.post("/login", response_model=Token | MfaChallenge)
+def login(login_req: LoginRequest, request: Request, db: Session = Depends(get_db)):
+    return mfa_service.login(db, str(login_req.email), login_req.password, secure=request.scope.get("scheme") == "https")
+
 
 @router.get("/me", response_model=UserResponse)
 def get_me(current_user: User = Depends(get_current_user)):
     return current_user
+
+
+@router.get("/mfa/status")
+def mfa_status(request: Request, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    result = mfa_service.status(db, user)
+    result["available"] = result["available"] and (settings.APP_ENV != "production" or request.scope.get("scheme") == "https")
+    return result
+
+
+@router.post("/mfa/enrollment/start", dependencies=[Depends(require_mfa_transport)])
+def mfa_start(proof: PasswordProof, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    return mfa_service.start_enrollment(db, user, proof)
+
+
+@router.post("/mfa/enrollment/confirm", dependencies=[Depends(require_mfa_transport)])
+def mfa_confirm(payload: EnrollmentConfirm, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    return mfa_service.confirm_enrollment(db, user, payload)
+
+
+@router.post("/mfa/verify-login", response_model=Token, dependencies=[Depends(require_mfa_transport)])
+def mfa_login(payload: LoginVerification, db: Session = Depends(get_db)):
+    return mfa_service.verify_login(db, payload)
+
+
+@router.post("/mfa/disable", dependencies=[Depends(require_mfa_transport)])
+def mfa_disable(proof: PasswordProof, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    return mfa_service.manage(db, user, proof, "disable")
+
+
+@router.post("/mfa/recovery/regenerate", dependencies=[Depends(require_mfa_transport)])
+def mfa_regenerate(proof: PasswordProof, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    return mfa_service.manage(db, user, proof, "regenerate")

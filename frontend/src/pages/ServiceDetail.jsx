@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft,
@@ -22,6 +22,10 @@ import {
   ExternalLink,
 } from "lucide-react";
 import api from "../services/api";
+import { InternalNoticeForm } from "../components/InternalNoticeForm";
+import { hasModulePermission } from "../utils/permissions";
+import { useLiveRefresh } from "../context/LiveContext";
+import { shouldRefreshProductCatalog } from "../utils/live-policy";
 import { AuthContext } from "../context/AuthContext";
 import { useContext } from "react";
 
@@ -137,6 +141,7 @@ export function ServiceDetail() {
   const currentRole = getRole(user);
 
   const [service, setService] = useState(null);
+  const serviceVersion = useRef(0);
   const [products, setProducts] = useState([]);
 
   const [selectedStatus, setSelectedStatus] = useState("");
@@ -171,12 +176,13 @@ export function ServiceDetail() {
   const canManageInvoice = currentRole === "ADMIN";
 
   const loadService = async () => {
+    const version = ++serviceVersion.current;
     try {
       setLoading(true);
       setError("");
 
       const response = await api.get(`/services/${id}`);
-
+      if (version !== serviceVersion.current) return;
       setService(response.data);
       setSelectedStatus(response.data.estado);
       setDiagnostico(response.data.diagnostico || "");
@@ -258,6 +264,23 @@ export function ServiceDetail() {
     loadInvoice();
   }, [id, canManageInvoice]);
 
+  useLiveRefresh(["services"], async (notice) => {
+    const version = ++serviceVersion.current;
+    try {
+      const response = await api.get(`/services/${id}`);
+      if (version !== serviceVersion.current) return;
+      const next = response.data;
+      setService(next);
+      // Apply remote values only to fields that the user has not edited locally.
+      setSelectedStatus((current) => current === (service?.estado || "") ? next.estado : current);
+      setDiagnostico((current) => current === (service?.diagnostico || "") ? (next.diagnostico || "") : current);
+      if (shouldRefreshProductCatalog(service?.items, next.items, notice)) {
+        const catalog = await api.get("/products/");
+        if (version === serviceVersion.current) setProducts(Array.isArray(catalog.data) ? catalog.data : []);
+      }
+    } catch { /* Leave the current order and unsaved input visible. */ }
+  }, { serviceId: id });
+
   const handleUpdateStatus = async () => {
     if (!service || !selectedStatus) {
       return;
@@ -281,6 +304,7 @@ export function ServiceDetail() {
         payload
       );
 
+      serviceVersion.current += 1;
       setService(response.data);
       setSelectedStatus(response.data.estado);
       setDiagnostico(response.data.diagnostico || "");
@@ -766,6 +790,9 @@ export function ServiceDetail() {
         ==================================================== */}
 
         <div className="space-y-6 xl:col-span-2">
+          {hasModulePermission(user, "notificaciones", "crear") && (
+            <InternalNoticeForm key={service.id} serviceId={service.id} />
+          )}
 
           {/* INFORMACIÓN */}
 

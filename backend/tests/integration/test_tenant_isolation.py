@@ -8,16 +8,17 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from app.core.config import settings
 from app.db.session import SessionLocal
 from app.main import app
 from app.api.routes.uploads import upload_sessions
+from app.core.redis_client import get_redis
+import json
+
+pytestmark = pytest.mark.integration
 
 
 @pytest.fixture(scope="module")
 def client():
-    if not settings.DATABASE_URL.endswith("/siges_test"):
-        pytest.skip("Only run tenant integration tests against siges_test")
     return TestClient(app)
 
 
@@ -37,6 +38,7 @@ def _new_company(client, super_headers, suffix):
     return response.json()["id"], _login(client, email, "Password123!")
 
 
+@pytest.mark.acceptance
 def test_isolation_across_api_database_pdf_and_qr(client):
     suffix = uuid4().hex[:10]
     super_headers = _login(client, "superadmin@sistec.com", "SuperAdmin123!")
@@ -156,5 +158,8 @@ def test_isolation_across_api_database_pdf_and_qr(client):
         "file": ("camera.jpg", b"\xff\xd8\xffimage", "image/jpeg"),
     }).status_code == 409
     assert client.get(f"/api/uploads/session/{session_id}", headers=headers_a).json()["status"] == "COMPLETED"
-    upload_sessions[session_id]["expires_at"] = datetime.now(timezone.utc) - timedelta(seconds=1)
+    key = upload_sessions.key(session_id)
+    stored = json.loads(get_redis().get(key))
+    stored["expires_at"] = int(get_redis().time()[0]) - 1
+    get_redis().set(key, json.dumps(stored), keepttl=True)
     assert client.get(f"/api/uploads/session/{session_id}", headers=headers_a).status_code == 410

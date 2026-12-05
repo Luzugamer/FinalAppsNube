@@ -1,0 +1,7 @@
+account_id        = "238913834779"
+domain            = "sistecdomain.duckdns.org"
+superadmin_email  = "superadmin@example.com"
+route53_zone_id   = "" # Existing zone only; otherwise create the A record externally.
+create_generator  = true
+monitoring        = true
+protect_database  = true

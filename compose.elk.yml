@@ -1,0 +1,112 @@
+# Optional ELK overlay; load only when log centralization is needed.
+# Operator UIs bind to loopback; on EC2 access them through an SSH tunnel.
+x-observability-logging: &observability-logging
+  driver: json-file
+  options: {max-size: 10m, max-file: "3", mode: non-blocking, max-buffer-size: 4m}
+services:
+  elasticsearch:
+    logging: *observability-logging
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.19.12
+    profiles: [elk]
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      node.store.allow_mmap: "false"
+      xpack.ml.enabled: "false"
+      xpack.security.enabled: "true"
+      xpack.security.http.ssl.enabled: "false"
+      ELASTIC_PASSWORD: ${SISTEC_ELASTIC_PASSWORD:?Configure observability secrets}
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+    volumes: [observability_elasticsearch:/usr/share/elasticsearch/data]
+    mem_limit: 1536m
+    healthcheck:
+      test: ["CMD-SHELL", 'curl -fsS -u "elastic:$$ELASTIC_PASSWORD" "http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=2s" >/dev/null'] # gitleaks:allow -- runtime environment variable, no embedded password
+      interval: 5s
+      timeout: 4s
+      retries: 50
+      start_period: 30s
+
+  elastic-setup:
+    logging: *observability-logging
+    user: "65534:65534"
+    image: sistec-observability-tools:local
+    build: {context: ./backend}
+    profiles: [elk]
+    restart: "no"
+    command: ["python", "/setup/init_elastic.py"]
+    environment:
+      SISTEC_ELASTIC_PASSWORD: ${SISTEC_ELASTIC_PASSWORD:?Configure observability secrets}
+      SISTEC_KIBANA_PASSWORD: ${SISTEC_KIBANA_PASSWORD:?Configure observability secrets}
+      SISTEC_LOG_WRITER_PASSWORD: ${SISTEC_LOG_WRITER_PASSWORD:?Configure observability secrets}
+      SISTEC_OBSERVER_PASSWORD: ${SISTEC_OBSERVER_PASSWORD:?Configure observability secrets}
+    volumes: ["./observability/elastic:/setup:ro"]
+    depends_on:
+      elasticsearch: {condition: service_healthy}
+    mem_limit: 128m
+
+  logstash:
+    logging: *observability-logging
+    image: docker.elastic.co/logstash/logstash:8.19.12
+    profiles: [elk]
+    restart: unless-stopped
+    environment:
+      LS_JAVA_OPTS: -Xms256m -Xmx256m
+      SISTEC_LOG_INGEST_TOKEN: ${SISTEC_LOG_INGEST_TOKEN:?Configure observability secrets}
+      SISTEC_LOG_WRITER_PASSWORD: ${SISTEC_LOG_WRITER_PASSWORD:?Configure observability secrets}
+    volumes:
+      - ./observability/logstash/pipeline:/usr/share/logstash/pipeline:ro
+      - ./observability/logstash/logstash.yml:/usr/share/logstash/config/logstash.yml:ro
+      - observability_logstash:/usr/share/logstash/data
+    depends_on:
+      elastic-setup: {condition: service_completed_successfully}
+    # Heap stays at 256 MiB; leave room for native memory and the HTTP input.
+    mem_limit: ${SISTEC_LOGSTASH_MEMORY:-1024m}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9600/_node/pipelines/main >/dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 50
+      start_period: 30s
+
+  kibana:
+    logging: *observability-logging
+    image: docker.elastic.co/kibana/kibana:8.19.12
+    profiles: [elk]
+    restart: unless-stopped
+    environment:
+      ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+      ELASTICSEARCH_USERNAME: kibana_system
+      ELASTICSEARCH_PASSWORD: ${SISTEC_KIBANA_PASSWORD:?Configure observability secrets}
+      XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY: ${SISTEC_KIBANA_ENCRYPTION_KEY:?Configure observability secrets}
+      XPACK_SECURITY_ENCRYPTIONKEY: ${SISTEC_KIBANA_ENCRYPTION_KEY:?Configure observability secrets}
+      XPACK_REPORTING_ENCRYPTIONKEY: ${SISTEC_KIBANA_ENCRYPTION_KEY:?Configure observability secrets}
+      TELEMETRY_ENABLED: "false"
+      NODE_OPTIONS: --max-old-space-size=512
+    depends_on:
+      elastic-setup: {condition: service_completed_successfully}
+    ports: ["127.0.0.1:${SISTEC_KIBANA_PORT:-5601}:5601"]
+    mem_limit: 1024m
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:5601/api/status >/dev/null"]
+      interval: 5s
+      timeout: 4s
+      retries: 50
+      start_period: 30s
+
+  kibana-setup:
+    logging: *observability-logging
+    user: "65534:65534"
+    image: sistec-observability-tools:local
+    profiles: [elk-setup]
+    restart: "no"
+    command: ["python", "/setup/init_kibana.py"]
+    environment:
+      SISTEC_OBSERVER_PASSWORD: ${SISTEC_OBSERVER_PASSWORD:?Configure observability secrets}
+    volumes: ["./observability/elastic:/setup:ro"]
+    depends_on:
+      kibana: {condition: service_healthy}
+    mem_limit: 128m
+
+volumes:
+  observability_elasticsearch:
+  observability_logstash:

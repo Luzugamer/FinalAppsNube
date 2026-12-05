@@ -10,6 +10,7 @@ export const MODULES = [
   { id: "productos", label: "Productos / Inventario" },
   { id: "pagos", label: "Pagos" },
   { id: "comprobantes", label: "Comprobantes / Invoices" },
+  { id: "notificaciones", label: "Avisos internos" },
 ];
 
 export const DEFAULT_PERMISSIONS = {
@@ -20,6 +21,7 @@ export const DEFAULT_PERMISSIONS = {
   productos: { ver: true, crear: false, editar: false, eliminar: false },
   pagos: { ver: false, crear: false, editar: false, eliminar: false },
   comprobantes: { ver: false, crear: false, editar: false, eliminar: false },
+  notificaciones: { ver: false, crear: false, editar: false, eliminar: false },
 };
 
 /**

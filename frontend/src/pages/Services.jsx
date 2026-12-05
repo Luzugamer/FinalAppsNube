@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowRight,
@@ -21,6 +21,7 @@ import { useNavigate } from "react-router-dom";
 
 import api from "../services/api";
 import { useAuth } from "../context/AuthContext";
+import { useLiveRefresh } from "../context/LiveContext";
 import { ImageUploadControl } from "../components/ImageUploadControl";
 import { CompanySelector } from "../components/CompanySelector";
 
@@ -150,6 +151,7 @@ export const Services = () => {
 
   const [form, setForm] = useState(INITIAL_FORM);
   const [empresaId, setEmpresaId] = useState(null);
+  const serviceVersion = useRef(0);
 
   const [showQuickEquip, setShowQuickEquip] = useState(false);
   const [savingQuickEquip, setSavingQuickEquip] = useState(false);
@@ -207,6 +209,7 @@ export const Services = () => {
     currentRole === "SUPERADMIN";
 
   const fetchData = async () => {
+    const version = ++serviceVersion.current;
     setLoading(true);
     setError("");
 
@@ -223,7 +226,7 @@ export const Services = () => {
 
       const responses = await Promise.all(requests);
 
-      setServices(responses[0].data || []);
+      if (version === serviceVersion.current) setServices(responses[0].data || []);
       setClients(responses[1].data || []);
       setEquipment(responses[2].data || []);
 
@@ -245,6 +248,21 @@ export const Services = () => {
   useEffect(() => {
     fetchData();
   }, [user?.rol]);
+
+  useLiveRefresh(["services"], async () => {
+    const version = ++serviceVersion.current;
+    try {
+      const response = await api.get("/services/");
+      const rows = response.data || [];
+      if (version !== serviceVersion.current) return;
+      setServices(rows);
+      // Reload catalogs only when a newly received order references an unknown entry.
+      if (rows.some((row) => !clients.some((client) => client.id === row.cliente_id)))
+        setClients((await api.get("/clients/")).data || []);
+      if (rows.some((row) => row.equipo_id && !equipment.some((item) => item.id === row.equipo_id)))
+        setEquipment((await api.get("/equipment/")).data || []);
+    } catch { /* Preserve the list, filters and open forms during an interruption. */ }
+  });
 
   const getClientName = (clientId) => {
     const client = clients.find(
@@ -457,27 +475,6 @@ export const Services = () => {
       setError(
         err?.response?.data?.detail ||
           "No se pudo actualizar el estado."
-      );
-    }
-  };
-
-  const handleNotify = async (serviceId) => {
-    try {
-      await api.post("/notifications/send", {
-        servicio_id: serviceId,
-        mensaje:
-          "Hola, su servicio se encuentra listo para ser recogido. Gracias por su confianza.",
-      });
-
-      window.alert(
-        "Notificación registrada correctamente."
-      );
-    } catch (err) {
-      console.error(err);
-
-      window.alert(
-        err?.response?.data?.detail ||
-          "No se pudo registrar la notificación."
       );
     }
   };

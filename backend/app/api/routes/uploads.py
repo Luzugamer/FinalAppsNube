@@ -1,10 +1,8 @@
-import os
-import re
+import logging
 import uuid
-from datetime import datetime, timedelta, timezone
-from typing import Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -12,28 +10,18 @@ from app.api.deps import get_current_user
 from app.api.tenant import creation_tenant, require_same_tenant
 from app.db.session import get_db
 from app.models.user import User
+from app.services.upload_sessions import CaptureError, upload_sessions
+from app.services.photos import PhotoStorageError, delete_photo, save_photo
 
 router = APIRouter()
-UPLOAD_DIR = os.path.join(os.getcwd(), "static", "uploads")
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
-SESSION_LIFETIME = timedelta(minutes=10)
-os.makedirs(UPLOAD_DIR, exist_ok=True)
-
-# QR links are bearer capabilities. They expire and can be redeemed once.
-upload_sessions: dict[str, dict[str, Any]] = {}
-
+logger = logging.getLogger(__name__)
 
 class SessionResponse(BaseModel):
     session_id: str
     status: str
     photo_url: str | None = None
     created_at: str
-
-
-def validate_photo_url(url: str | None, empresa_id: int, existing_url: str | None = None) -> None:
-    pattern = rf"/static/uploads/{empresa_id}/[0-9a-f]{{32}}\.(?:jpg|png|webp)"
-    if url and url != existing_url and re.fullmatch(pattern, url) is None:
-        raise HTTPException(400, "La fotografía no pertenece a la empresa")
 
 
 def _image_extension(data: bytes) -> str:
@@ -46,27 +34,20 @@ def _image_extension(data: bytes) -> str:
     raise HTTPException(400, "Solo se admiten imágenes JPEG, PNG o WebP")
 
 
-async def _save_image(file: UploadFile, empresa_id: int) -> str:
+async def _read_image(file: UploadFile) -> tuple[bytes, str]:
     contents = await file.read(MAX_IMAGE_BYTES + 1)
     if len(contents) > MAX_IMAGE_BYTES:
         raise HTTPException(413, "La imagen supera el límite de 10 MB")
-    extension = _image_extension(contents)
-    directory = os.path.join(UPLOAD_DIR, str(empresa_id))
-    os.makedirs(directory, exist_ok=True)
-    filename = f"{uuid.uuid4().hex}{extension}"
-    with open(os.path.join(directory, filename), "wb") as output:
-        output.write(contents)
-    return f"/static/uploads/{empresa_id}/{filename}"
+    return contents, _image_extension(contents)
 
 
-def _session(session_id: str) -> dict[str, Any]:
-    session = upload_sessions.get(session_id)
-    if session is None:
-        raise HTTPException(404, "Sesión de captura no encontrada")
-    if datetime.now(timezone.utc) >= session["expires_at"]:
-        upload_sessions.pop(session_id, None)
-        raise HTTPException(410, "Sesión de captura expirada")
-    return session
+def _write_image(contents: bytes, extension: str, empresa_id: int) -> str:
+    return save_photo(contents, extension, empresa_id)
+
+
+async def _save_image(file: UploadFile, empresa_id: int) -> str:
+    contents, extension = await _read_image(file)
+    return await run_in_threadpool(_write_image, contents, extension, empresa_id)
 
 
 @router.post("/file")
@@ -88,27 +69,12 @@ def create_upload_session(
     current_user: User = Depends(get_current_user),
 ):
     target = creation_tenant(db, current_user, empresa_id)
-    session_id = uuid.uuid4().hex
-    now = datetime.now(timezone.utc)
-    for stale_id, stale_session in list(upload_sessions.items()):
-        if now >= stale_session["expires_at"]:
-            upload_sessions.pop(stale_id, None)
-    session = {
-        "session_id": session_id,
-        "status": "PENDING",
-        "photo_url": None,
-        "created_at": now.isoformat(),
-        "expires_at": now + SESSION_LIFETIME,
-        "empresa_id": target,
-        "creator_id": current_user.id,
-    }
-    upload_sessions[session_id] = session
-    return session
+    return upload_sessions.create(target, current_user.id)
 
 
 @router.get("/session/{session_id}", response_model=SessionResponse)
 def get_upload_session(session_id: str, current_user: User = Depends(get_current_user)):
-    session = _session(session_id)
+    session = upload_sessions.transition(session_id)
     require_same_tenant(current_user, session["empresa_id"])
     if current_user.id != session["creator_id"]:
         raise HTTPException(404, "Sesión de captura no encontrada")
@@ -117,15 +83,33 @@ def get_upload_session(session_id: str, current_user: User = Depends(get_current
 
 @router.post("/session/{session_id}/upload")
 async def upload_session_photo(session_id: str, file: UploadFile = File(...)):
-    session = _session(session_id)
+    # Reject missing/used capabilities before reading the multipart body content.
+    session = await run_in_threadpool(upload_sessions.transition, session_id)
     if session["status"] != "PENDING":
-        raise HTTPException(409, "La sesión de captura ya se utilizó")
-    session["status"] = "UPLOADING"
+        raise HTTPException(409, "La sesión está en uso o ya se utilizó; genere otro QR")
+    contents, extension = await _read_image(file)
+    claim = uuid.uuid4().hex
+    session = await run_in_threadpool(upload_sessions.transition, session_id, "claim", claim)
     try:
-        url = await _save_image(file, session["empresa_id"])
-    except Exception:
-        session["status"] = "PENDING"
+        url = await run_in_threadpool(_write_image, contents, extension, session["empresa_id"])
+    except PhotoStorageError as error:
+        if error.safe_to_retry:
+            await run_in_threadpool(upload_sessions.transition, session_id, "release", claim)
         raise
-    session["status"] = "COMPLETED"
-    session["photo_url"] = url
+    except OSError:
+        # Release only after a known local failure; never retry an uncertain claim.
+        await run_in_threadpool(upload_sessions.transition, session_id, "release", claim)
+        raise HTTPException(507, "No se pudo guardar la fotografía; vuelva a intentarlo") from None
+    # A lost acknowledgement may already have completed. Keep its published file;
+    # never reopen the capability or delete a possibly visible photograph.
+    try:
+        await run_in_threadpool(upload_sessions.transition, session_id, "complete", claim, url)
+    except CaptureError as error:
+        # Only an authoritative expiration/missing response permits cleanup.
+        if error.status in (404, 410):
+            try:
+                await run_in_threadpool(delete_photo, url)
+            except PhotoStorageError:
+                logger.warning("expired_photo_cleanup_unavailable")
+        raise
     return {"status": "COMPLETED", "photo_url": url}

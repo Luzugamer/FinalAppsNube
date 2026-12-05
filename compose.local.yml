@@ -1,0 +1,338 @@
+# Invoked explicitly by scripts/local.ps1. The existing deployment Compose file
+# remains separate; application code and images are shared across local profiles.
+x-backend: &backend
+  image: sistec-local-backend:dev
+  build:
+    context: ./backend
+  logging:
+    driver: json-file
+    options: {max-size: 10m, max-file: "3", mode: non-blocking, max-buffer-size: 4m}
+  working_dir: /app
+  init: true
+
+x-gateway: &gateway
+  image: sistec-local-gateway:dev
+  build: {context: ./infrastructure/gateway}
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs:
+    - /tmp:uid=101,gid=101,mode=0700,size=64m
+    - /etc/nginx/conf.d:uid=101,gid=101,mode=0700,size=1m
+  mem_limit: 128m
+  healthcheck:
+    test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/gateway/health"]
+    interval: 3s
+    timeout: 2s
+    retries: 30
+
+x-test-environment: &test-environment
+  APP_ENV: test
+  PHOTO_STORAGE_BACKEND: local
+  MFA_ENCRYPTION_KEY: "1111111111111111111111111111111111111111111111111111111111111111"
+  SISTEC_ENV_FILE: ""
+  SECRET_KEY: ${SISTEC_LOCAL_SECRET:?Use scripts/local.ps1}
+  PYTHONDONTWRITEBYTECODE: "1"
+  PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
+  SEED_DEMO_DATA: "true"
+  STATIC_DIR: /tmp/sistec-test-static
+  TEST_REPORT_DIR: /reports
+  REDIS_URL: redis://redis-test:6379/0
+  REDIS_PASSWORD: ${SISTEC_TEST_REDIS_PASSWORD:?Use scripts/local.ps1}
+  REDIS_TEST_ID: ${SISTEC_TEST_REDIS_ID:?Use scripts/local.ps1}
+  REDIS_NAMESPACE: ${SISTEC_TEST_REDIS_NAMESPACE:?Use scripts/local.ps1}
+  METRICS_TOKEN: test-metrics-token-only
+  LOG_INGEST_URL: ""
+
+x-postgres-test: &postgres-test
+  image: postgres:16-alpine
+  command: ["postgres", "-c", "sistec.environment=test"]
+  tmpfs:
+    - /var/lib/postgresql/data
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U sistec_test_user -d $$POSTGRES_DB"]
+    interval: 2s
+    timeout: 3s
+    retries: 30
+
+services:
+  redis-dev:
+    image: redis:7.4.7-alpine
+    user: redis
+    profiles: [dev]
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${SISTEC_DEV_REDIS_PASSWORD:?Use scripts/local.ps1}
+      REDISCLI_AUTH: ${SISTEC_DEV_REDIS_PASSWORD:?Use scripts/local.ps1}
+    command: ["sh", "-c", 'exec redis-server --requirepass "$$REDIS_PASSWORD" --save "" --appendonly no --maxmemory 128mb --maxmemory-policy noeviction']
+    tmpfs: [/data]
+    mem_limit: 192m
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  redis-test:
+    image: redis:7.4.7-alpine
+    user: redis
+    restart: always
+    profiles: [integration, migration, balancer]
+    environment:
+      REDIS_PASSWORD: ${SISTEC_TEST_REDIS_PASSWORD:?Use scripts/local.ps1}
+      REDISCLI_AUTH: ${SISTEC_TEST_REDIS_PASSWORD:?Use scripts/local.ps1}
+      REDIS_TEST_ID: ${SISTEC_TEST_REDIS_ID:?Use scripts/local.ps1}
+    command: ["sh", "-c", 'exec redis-server --requirepass "$$REDIS_PASSWORD" --save "" --appendonly no --maxmemory 128mb --maxmemory-policy noeviction']
+    tmpfs: [/data]
+    mem_limit: 192m
+    healthcheck:
+      test: ["CMD-SHELL", 'redis-cli SET sistec:test:identity "$$REDIS_TEST_ID" NX >/dev/null && redis-cli ping | grep -q PONG']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  postgres-dev:
+    image: postgres:16-alpine
+    profiles: [dev]
+    environment:
+      POSTGRES_DB: sistec_dev
+      POSTGRES_USER: sistec_dev_user
+      POSTGRES_PASSWORD: ${SISTEC_DEV_DB_PASSWORD:?Use scripts/local.ps1}
+    ports:
+      - "127.0.0.1:${SISTEC_POSTGRES_PORT:-5434}:5432"
+    volumes:
+      - dev_database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sistec_dev_user -d sistec_dev"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  backend:
+    <<: *backend
+    profiles: [dev]
+    command: ["python", "-m", "app.observability.run", "--host", "0.0.0.0", "--port", "8000", "--reload", "--reload-dir", "/app/app"]
+    environment: &dev-environment
+      DB_STARTUP_MODE: verify
+      DB_POOL_SIZE: "5"
+      DB_MAX_OVERFLOW: "5"
+      FORWARDED_ALLOW_IPS: ${SISTEC_PROXY_ADDRESS:?Use scripts/local.ps1}
+      APP_ENV: development
+      PHOTO_STORAGE_BACKEND: local
+      METRICS_TOKEN: ${SISTEC_METRICS_TOKEN:-}
+      LOG_INGEST_URL: ${SISTEC_LOG_INGEST_URL:-}
+      LOG_INGEST_TOKEN: ${SISTEC_LOG_INGEST_TOKEN:-}
+      MFA_ENCRYPTION_KEY: ${SISTEC_MFA_ENCRYPTION_KEY:?Use scripts/local.ps1}
+      REDIS_URL: redis://redis-dev:6379/0
+      REDIS_PASSWORD: ${SISTEC_DEV_REDIS_PASSWORD:?Use scripts/local.ps1}
+      REDIS_NAMESPACE: local
+      SISTEC_ENV_FILE: ""
+      DATABASE_URL: ${SISTEC_DEV_DATABASE_URL:?Use scripts/local.ps1}
+      SECRET_KEY: ${SISTEC_LOCAL_SECRET:?Use scripts/local.ps1}
+      SEED_DEMO_DATA: "true"
+      STATIC_DIR: /app/static
+      CORS_ORIGINS: http://localhost:${SISTEC_FRONTEND_PORT:-5174},http://127.0.0.1:${SISTEC_FRONTEND_PORT:-5174}
+    expose: ["8000"]
+    networks: [default, proxy]
+    volumes:
+      - ./backend/app:/app/app:ro
+      - dev_photographs:/app/static/uploads
+    depends_on:
+      redis-dev:
+        condition: service_healthy
+      postgres-dev:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--max-time", "3", "http://localhost:8000/health/ready"]
+      interval: 5s
+      timeout: 4s
+      retries: 30
+      start_period: 20s
+
+  initialize:
+    <<: *backend
+    profiles: [dev]
+    command: ["python", "-m", "app.db.startup"]
+    environment: *dev-environment
+    depends_on:
+      postgres-dev: {condition: service_healthy}
+      redis-dev: {condition: service_healthy}
+
+  gateway:
+    <<: *gateway
+    profiles: [dev]
+    environment:
+      GATEWAY_UPSTREAM: backend:8000
+      GATEWAY_DIAGNOSTICS: "0"
+      NGINX_ENVSUBST_FILTER: GATEWAY_UPSTREAM|GATEWAY_DIAGNOSTICS
+    ports: ["127.0.0.1:${SISTEC_API_PORT:-8001}:8080"]
+    networks:
+      proxy:
+        ipv4_address: ${SISTEC_PROXY_ADDRESS:?Use scripts/local.ps1}
+    depends_on:
+      backend: {condition: service_healthy}
+
+  frontend:
+    image: sistec-local-frontend:dev
+    build:
+      context: ./frontend
+    profiles: [dev]
+    init: true
+    environment:
+      VITE_API_URL: http://localhost:${SISTEC_API_PORT:-8001}/api
+      VITE_PROXY_TARGET: http://gateway:8080
+    ports:
+      - "127.0.0.1:${SISTEC_FRONTEND_PORT:-5174}:5173"
+    volumes:
+      - ./frontend:/app
+      - dev_node_dependencies:/app/node_modules
+    networks: [default, proxy]
+    depends_on:
+      gateway:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:5173').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+
+  unit:
+    <<: *backend
+    profiles: [unit]
+    command: ["python", "-m", "testing.run", "unit"]
+    environment:
+      <<: *test-environment
+      DATABASE_URL: postgresql://unit:unit@unit-no-database.invalid/siges_unit
+      TEST_SUITE: unit
+    network_mode: none
+    volumes:
+      - type: bind
+        source: ${SISTEC_REPORT_DIR:?Use scripts/local.ps1}
+        target: /reports
+
+  postgres-test:
+    <<: *postgres-test
+    profiles: [integration, balancer]
+    environment:
+      POSTGRES_DB: siges_test
+      POSTGRES_USER: sistec_test_user
+      POSTGRES_PASSWORD: ${SISTEC_TEST_DB_PASSWORD:?Use scripts/local.ps1}
+
+  integration:
+    <<: *backend
+    profiles: [integration]
+    command: ["python", "-m", "testing.run", "integration"]
+    environment:
+      <<: *test-environment
+      DATABASE_URL: ${SISTEC_TEST_DATABASE_URL:?Use scripts/local.ps1}
+      TEST_SUITE: integration
+    depends_on:
+      redis-test:
+        condition: service_healthy
+      postgres-test:
+        condition: service_healthy
+    volumes:
+      - type: bind
+        source: ${SISTEC_REPORT_DIR:?Use scripts/local.ps1}
+        target: /reports
+
+  postgres-migration:
+    <<: *postgres-test
+    profiles: [migration]
+    environment:
+      POSTGRES_DB: siges_legacy
+      POSTGRES_USER: sistec_test_user
+      POSTGRES_PASSWORD: ${SISTEC_TEST_DB_PASSWORD:?Use scripts/local.ps1}
+
+  migration:
+    <<: *backend
+    profiles: [migration]
+    command: ["python", "-m", "testing.run", "migration"]
+    environment:
+      <<: *test-environment
+      DATABASE_URL: ${SISTEC_MIGRATION_DATABASE_URL:?Use scripts/local.ps1}
+      TEST_SUITE: migration
+    depends_on:
+      redis-test:
+        condition: service_healthy
+      postgres-migration:
+        condition: service_healthy
+    volumes:
+      - type: bind
+        source: ${SISTEC_REPORT_DIR:?Use scripts/local.ps1}
+        target: /reports
+
+  initialize-balanced:
+    <<: *backend
+    profiles: [balancer]
+    command: ["python", "-m", "app.db.startup"]
+    environment:
+      <<: *test-environment
+      DATABASE_URL: ${SISTEC_TEST_DATABASE_URL:?Use scripts/local.ps1}
+      TEST_SUITE: integration
+    depends_on:
+      postgres-test: {condition: service_healthy}
+      redis-test: {condition: service_healthy}
+
+  backend-balanced:
+    <<: *backend
+    profiles: [balancer]
+    command: ["python", "-m", "testing.balancer_entry", "--host", "0.0.0.0", "--port", "8000", "--timeout-graceful-shutdown", "2"]
+    environment:
+      <<: *test-environment
+      DB_STARTUP_MODE: verify
+      DB_POOL_SIZE: "5"
+      DB_MAX_OVERFLOW: "5"
+      DATABASE_URL: ${SISTEC_TEST_DATABASE_URL:?Use scripts/local.ps1}
+      TEST_SUITE: integration
+      STATIC_DIR: /app/static
+      FORWARDED_ALLOW_IPS: ${SISTEC_TEST_PROXY_ADDRESS:?Use scripts/local.ps1}
+    networks: [default, proxy-test]
+    volumes: [test_photographs:/app/static/uploads]
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--max-time", "3", "http://localhost:8000/health/ready"]
+      interval: 3s
+      timeout: 4s
+      retries: 30
+
+  gateway-balanced:
+    <<: *gateway
+    profiles: [balancer]
+    environment:
+      GATEWAY_UPSTREAM: backend-balanced:8000
+      GATEWAY_DIAGNOSTICS: "1"
+      NGINX_ENVSUBST_FILTER: GATEWAY_UPSTREAM|GATEWAY_DIAGNOSTICS
+    networks:
+      proxy-test:
+        ipv4_address: ${SISTEC_TEST_PROXY_ADDRESS:?Use scripts/local.ps1}
+    depends_on:
+      backend-balanced: {condition: service_healthy}
+
+  balancer:
+    <<: *backend
+    profiles: [balancer]
+    command: ["python", "-m", "testing.run", "balancer"]
+    environment:
+      <<: *test-environment
+      DATABASE_URL: ${SISTEC_TEST_DATABASE_URL:?Use scripts/local.ps1}
+      TEST_SUITE: integration
+      BALANCER_TEST_URL: http://gateway-balanced:8080
+    networks: [default, proxy-test]
+    volumes:
+      - type: bind
+        source: ${SISTEC_REPORT_DIR:?Use scripts/local.ps1}
+        target: /reports
+
+volumes:
+  dev_database:
+  dev_photographs:
+  dev_node_dependencies:
+  test_photographs:
+
+networks:
+  proxy:
+    ipam:
+      config: [{subnet: "${SISTEC_PROXY_SUBNET:?Use scripts/local.ps1}", ip_range: "${SISTEC_PROXY_POOL:?Use scripts/local.ps1}"}]
+  proxy-test:
+    ipam:
+      config: [{subnet: "${SISTEC_TEST_PROXY_SUBNET:?Use scripts/local.ps1}", ip_range: "${SISTEC_TEST_PROXY_POOL:?Use scripts/local.ps1}"}]

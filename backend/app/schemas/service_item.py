@@ -1,10 +1,11 @@
 from datetime import datetime
 from pydantic import BaseModel, ConfigDict
+from app.schemas.numeric import ConsumptionQuantity
 
 
 class ServiceItemCreate(BaseModel):
     producto_id: int
-    cantidad: int
+    cantidad: ConsumptionQuantity
 
 
 class ServiceItemResponse(BaseModel):

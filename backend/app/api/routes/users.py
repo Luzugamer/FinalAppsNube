@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from app.db.session import get_db
+from app.db.transactions import transaction
 from app.models.user import User
 from app.models.company import Company
 from app.schemas.user import UserCreate, UserUpdate, UserResponse
@@ -32,10 +33,10 @@ def get_users(
     current_user: User = Depends(require_admin)
 ):
     query = db.query(User)
-    
+
     # Si es SUPERADMIN, puede filtrar por cualquier empresa o listar todos
     query = tenant_query(query, User, current_user, empresa_id)
-        
+
     return query.order_by(User.created_at.desc()).all()
 
 @router.post("/", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
@@ -44,57 +45,58 @@ def create_user(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin)
 ):
-    role = db.query(Role).filter(Role.id == user_in.rol_id).first()
-    if role is None:
-        raise HTTPException(404, "Rol no encontrado")
-    if not is_superadmin(current_user) and role.nombre == "SUPERADMIN":
-        raise HTTPException(403, "No puede crear un superadministrador")
-    if role.nombre == "SUPERADMIN":
-        if user_in.empresa_id is not None:
-            raise HTTPException(400, "El superadministrador global no pertenece a una empresa")
-        target_empresa_id = None
-    else:
-        target_empresa_id = creation_tenant(db, current_user, user_in.empresa_id)
-        
-    # Verificar límite de usuarios de la empresa
-    if target_empresa_id:
-        company = db.query(Company).filter(Company.id == target_empresa_id).first()
-        if company:
-            current_count = db.query(User).filter(User.empresa_id == target_empresa_id).count()
-            if current_count >= company.limite_usuarios:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Ha alcanzado el límite máximo de usuarios ({company.limite_usuarios}) permitido para su suscripción."
-                )
+    with transaction(db):
+        role = db.query(Role).filter(Role.id == user_in.rol_id).first()
+        if role is None:
+            raise HTTPException(404, "Rol no encontrado")
+        if not is_superadmin(current_user) and role.nombre == "SUPERADMIN":
+            raise HTTPException(403, "No puede crear un superadministrador")
+        if role.nombre == "SUPERADMIN":
+            if user_in.empresa_id is not None:
+                raise HTTPException(400, "El superadministrador global no pertenece a una empresa")
+            target_empresa_id = None
+        else:
+            target_empresa_id = creation_tenant(db, current_user, user_in.empresa_id)
 
-    existing = db.query(User).filter(User.email == user_in.email).first()
-    if existing:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="El correo ya se encuentra registrado")
-        
-    user = User(
-        empresa_id=target_empresa_id,
-        nombre=user_in.nombre,
-        email=user_in.email,
-        password_hash=get_password_hash(user_in.password),
-        rol_id=user_in.rol_id,
-        permisos=user_in.permisos,
-        activo=True
-    )
-    db.add(user)
-    db.commit()
-    db.refresh(user)
-    db.expire(user, ["rol"])
-    
-    log_audit(
-        db,
-        usuario_id=current_user.id,
-        empresa_id=target_empresa_id,
-        accion="CREAR_USUARIO",
-        entidad="User",
-        entidad_id=user.id,
-        descripcion=f"Usuario creado: {user.email}"
-    )
-    return user
+        # Verificar límite de usuarios de la empresa
+        if target_empresa_id:
+            company = db.query(Company).filter(Company.id == target_empresa_id).first()
+            if company:
+                current_count = db.query(User).filter(User.empresa_id == target_empresa_id).count()
+                if current_count >= company.limite_usuarios:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Ha alcanzado el límite máximo de usuarios ({company.limite_usuarios}) permitido para su suscripción."
+                    )
+
+        existing = db.query(User).filter(User.email == user_in.email).first()
+        if existing:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="El correo ya se encuentra registrado")
+
+        user = User(
+            empresa_id=target_empresa_id,
+            nombre=user_in.nombre,
+            email=user_in.email,
+            password_hash=get_password_hash(user_in.password),
+            rol_id=user_in.rol_id,
+            permisos=user_in.permisos,
+            activo=True
+        )
+        db.add(user)
+        db.flush()
+        db.refresh(user)
+        db.expire(user, ["rol"])
+
+        log_audit(
+            db,
+            usuario_id=current_user.id,
+            empresa_id=target_empresa_id,
+            accion="CREAR_USUARIO",
+            entidad="User",
+            entidad_id=user.id,
+            descripcion=f"Usuario creado: {user.email}"
+        )
+        return UserResponse.model_validate(user)
 
 @router.put("/{user_id}", response_model=UserResponse)
 def update_user(
@@ -103,41 +105,42 @@ def update_user(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin)
 ):
-    query = db.query(User).filter(User.id == user_id)
-    query = tenant_query(query, User, current_user)
-        
-    user = query.first()
-    if not user:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Usuario no encontrado")
+    with transaction(db):
+        query = db.query(User).filter(User.id == user_id)
+        query = tenant_query(query, User, current_user)
 
-    update_data = user_in.model_dump(exclude_unset=True)
-    if "rol_id" in update_data:
-        role = db.query(Role).filter(Role.id == update_data["rol_id"]).first()
-        if role is None:
-            raise HTTPException(404, "Rol no encontrado")
-        if not is_superadmin(current_user) and role.nombre == "SUPERADMIN":
-            raise HTTPException(403, "No puede asignar el rol superadministrador")
-        if (role.nombre == "SUPERADMIN") != (user.empresa_id is None):
-            raise HTTPException(400, "El rol no corresponde a la pertenencia empresarial del usuario")
-    if "password" in update_data and update_data["password"]:
-        update_data["password_hash"] = get_password_hash(update_data.pop("password"))
-    elif "password" in update_data:
-        update_data.pop("password")
+        user = query.first()
+        if not user:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Usuario no encontrado")
 
-    for field, value in update_data.items():
-        setattr(user, field, value)
+        update_data = user_in.model_dump(exclude_unset=True)
+        if "rol_id" in update_data:
+            role = db.query(Role).filter(Role.id == update_data["rol_id"]).first()
+            if role is None:
+                raise HTTPException(404, "Rol no encontrado")
+            if not is_superadmin(current_user) and role.nombre == "SUPERADMIN":
+                raise HTTPException(403, "No puede asignar el rol superadministrador")
+            if (role.nombre == "SUPERADMIN") != (user.empresa_id is None):
+                raise HTTPException(400, "El rol no corresponde a la pertenencia empresarial del usuario")
+        if "password" in update_data and update_data["password"]:
+            update_data["password_hash"] = get_password_hash(update_data.pop("password"))
+        elif "password" in update_data:
+            update_data.pop("password")
 
-    db.commit()
-    db.refresh(user)
-    db.expire(user, ["rol"])
+        for field, value in update_data.items():
+            setattr(user, field, value)
 
-    log_audit(
-        db,
-        usuario_id=current_user.id,
-        empresa_id=user.empresa_id,
-        accion="ACTUALIZAR_USUARIO",
-        entidad="User",
-        entidad_id=user.id,
-        descripcion=f"Usuario actualizado: {user.email}"
-    )
-    return user
+        db.flush()
+        db.refresh(user)
+        db.expire(user, ["rol"])
+
+        log_audit(
+            db,
+            usuario_id=current_user.id,
+            empresa_id=user.empresa_id,
+            accion="ACTUALIZAR_USUARIO",
+            entidad="User",
+            entidad_id=user.id,
+            descripcion=f"Usuario actualizado: {user.email}"
+        )
+        return UserResponse.model_validate(user)

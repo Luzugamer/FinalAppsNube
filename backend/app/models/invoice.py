@@ -15,6 +15,7 @@ from sqlalchemy import (
 import enum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.session import Base
+from app.db.value_rules_v1 import value_constraints
 
 class InvoiceType(str, enum.Enum):
     BOLETA = "BOLETA"
@@ -31,6 +32,7 @@ class Invoice(Base):
         UniqueConstraint("empresa_id", "id", name="uq_invoices_empresa_id"),
         Index("ix_invoices_empresa_tipo_serie_numero", "empresa_id", "tipo_comprobante", "serie", "numero", unique=True),
         Index("ix_invoices_empresa_id_id", "empresa_id", "id"),
+        *value_constraints("invoices"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
@@ -58,6 +60,7 @@ class Invoice(Base):
 
 class InvoiceItem(Base):
     __tablename__ = "invoice_items"
+    __table_args__ = value_constraints("invoice_items")
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     empresa_id: Mapped[int] = mapped_column(Integer, ForeignKey("companies.id", name="fk_invoice_items_company", ondelete="CASCADE"), nullable=False, index=True)

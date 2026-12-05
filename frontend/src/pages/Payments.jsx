@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   CreditCard,
   Plus,
@@ -15,6 +15,8 @@ import {
 
 import api from "../services/api";
 import { useAuth } from "../context/AuthContext";
+import { useLiveRefresh } from "../context/LiveContext";
+import { paymentRefreshTargets } from "../utils/live-policy";
 
 
 const PAYMENT_METHODS = [
@@ -115,6 +117,7 @@ export function Payments() {
   const { user, hasRole } = useAuth();
 
   const [payments, setPayments] = useState([]);
+  const version = useRef(0);
   const [services, setServices] = useState([]);
   const [clients, setClients] = useState([]);
 
@@ -145,6 +148,7 @@ export function Payments() {
 
 
   const loadData = async (showRefresh = false) => {
+    const current = ++version.current;
     try {
       if (showRefresh) {
         setRefreshing(true);
@@ -161,6 +165,7 @@ export function Payments() {
           api.get("/clients/"),
         ]);
 
+      if (current !== version.current) return;
       setPayments(
         Array.isArray(paymentsResponse.data)
           ? paymentsResponse.data
@@ -195,6 +200,24 @@ export function Payments() {
   useEffect(() => {
     loadData();
   }, []);
+
+  useLiveRefresh(["payments", "services"], async (notice) => {
+    const current = ++version.current;
+    try {
+      const targets = paymentRefreshTargets(notice);
+      const results = await Promise.all(targets.map((topic) => api.get(`/${topic}/`)));
+      if (current !== version.current) return;
+      const data = Object.fromEntries(targets.map((topic, index) => [topic, Array.isArray(results[index].data) ? results[index].data : []]));
+      if (data.payments) setPayments(data.payments);
+      if (data.services) {
+        setServices(data.services);
+        if (data.services.some((row) => !clients.some((client) => client.id === row.cliente_id))) {
+          const catalog = await api.get("/clients/");
+          if (current === version.current) setClients(catalog.data || []);
+        }
+      }
+    } catch { /* Keep the payment form and the last confirmed amounts on screen. */ }
+  });
 
 
   const clientMap = useMemo(() => {

@@ -12,6 +12,8 @@ from app.models.audit import Audit
 from app.models.service_item import ServiceItem
 from app.models.invoice import Invoice, InvoiceType, InvoiceStatus, InvoiceItem
 from app.models.license import License
+from app.models.invoice_counter import InvoiceCounter
+from app.models.user_mfa import UserMfa
 
 
 __all__ = [
@@ -33,4 +35,6 @@ __all__ = [
     "InvoiceStatus",
     "InvoiceItem",
     "License",
+    "InvoiceCounter",
+    "UserMfa",
 ]

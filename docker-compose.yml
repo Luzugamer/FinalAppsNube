@@ -1,5 +1,22 @@
-
+# Legacy layout retained for existing installations. New production deployments use
+# compose.production.yml through scripts/production.sh; do not combine both layouts.
 services:
+  redis:
+    image: redis:7.4.7-alpine
+    user: redis
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Define REDIS_PASSWORD para Redis}
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?Define REDIS_PASSWORD para Redis}
+      REDIS_MAXMEMORY: ${REDIS_MAXMEMORY:-128mb}
+    command: ["sh", "-c", 'exec redis-server --requirepass "$$REDIS_PASSWORD" --save "" --appendonly no --maxmemory "$$REDIS_MAXMEMORY" --maxmemory-policy noeviction']
+    tmpfs: [/data]
+    mem_limit: ${REDIS_CONTAINER_MEMORY:-192m}
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
   postgres:
     image: postgres:16-alpine
     container_name: sistec_postgres
@@ -23,13 +40,27 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3", mode: non-blocking, max-buffer-size: 4m}
     container_name: sistec_backend
     restart: always
     depends_on:
+      redis:
+        condition: service_healthy
       postgres:
         condition: service_healthy
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-sistec_user}:${POSTGRES_PASSWORD:-sistec_password}@postgres:5432/${POSTGRES_DB:-sistec_db}
+      APP_ENV: ${APP_ENV:-production}
+      METRICS_TOKEN: ${SISTEC_METRICS_TOKEN:-}
+      LOG_INGEST_URL: ${SISTEC_LOG_INGEST_URL:-}
+      LOG_INGEST_TOKEN: ${SISTEC_LOG_INGEST_TOKEN:-}
+      MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:-}
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
+      REDIS_URL: redis://redis:6379/0
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Define REDIS_PASSWORD para Redis}
+      REDIS_NAMESPACE: main
       SECRET_KEY: ${SECRET_KEY:-super_secret_jwt_key_sistec_2026}
       ALGORITHM: HS256
       ACCESS_TOKEN_EXPIRE_MINUTES: 480

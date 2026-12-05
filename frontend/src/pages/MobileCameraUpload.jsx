@@ -12,6 +12,7 @@ export function MobileCameraUpload() {
   const [uploading, setUploading] = useState(false);
   const [completed, setCompleted] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const [invalidSession, setInvalidSession] = useState(false);
 
   const handleFileChange = (e) => {
     const file = e.target.files?.[0];
@@ -33,7 +34,7 @@ export function MobileCameraUpload() {
   };
 
   const handleUpload = async () => {
-    if (!selectedFile || !sessionId) return;
+    if (!selectedFile || !sessionId || invalidSession) return;
 
     setUploading(true);
     setErrorMsg("");
@@ -48,7 +49,7 @@ export function MobileCameraUpload() {
 
       setCompleted(true);
     } catch (err) {
-      console.error("Error enviando foto desde celular:", err);
+      if ([404, 409, 410, 503].includes(err.response?.status)) setInvalidSession(true);
       setErrorMsg(
         err.response?.data?.detail || "No se pudo enviar la foto. Inténtalo nuevamente."
       );
@@ -87,17 +88,7 @@ export function MobileCameraUpload() {
             <p className="text-sm text-emerald-200/80 leading-relaxed">
               La imagen de recepción ha sido enviada a la laptop en tiempo real. Ya puedes cerrar esta ventana en tu teléfono.
             </p>
-            <button
-              onClick={() => {
-                setCompleted(false);
-                setSelectedFile(null);
-                setPreviewUrl(null);
-              }}
-              className="mt-4 inline-flex items-center justify-center gap-2 rounded-xl bg-slate-800 px-5 py-3 text-xs font-semibold text-slate-300 hover:bg-slate-700 transition"
-            >
-              <RefreshCw className="h-4 w-4" />
-              Tomar otra foto
-            </button>
+            <p className="mt-4 text-xs text-slate-300">Para otra fotografía, solicita un nuevo QR en el sistema.</p>
           </div>
         ) : (
           <div className="space-y-6">
@@ -165,7 +156,7 @@ export function MobileCameraUpload() {
               <button
                 type="button"
                 onClick={handleUpload}
-                disabled={uploading}
+                disabled={uploading || invalidSession}
                 className="w-full h-14 rounded-2xl bg-indigo-600 text-base font-bold text-white shadow-xl shadow-indigo-600/30 hover:bg-indigo-500 active:scale-[0.99] transition-all flex items-center justify-center gap-2.5 disabled:opacity-50"
               >
                 {uploading ? (

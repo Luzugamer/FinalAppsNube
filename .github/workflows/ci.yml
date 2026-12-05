@@ -1,0 +1,173 @@
+name: SisTec CI and release
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Deploy this main commit after every check passes
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sistec-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - working-directory: frontend
+        run: npm ci && npm run test:unit && npm run build
+
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [unit, integration, migration, balancer]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Run isolated PostgreSQL 16 and Redis tests
+        shell: pwsh
+        env:
+          TEST_SUITE: ${{ matrix.suite }}
+          PRIVATE_WORK: ${{ runner.temp }}/sistec-tests
+        run: ./scripts/local.ps1 -Action "test-$env:TEST_SUITE" -WorkRoot $env:PRIVATE_WORK
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: junit-${{ matrix.suite }}
+          path: ${{ runner.temp }}/sistec-tests/salida/sistec-local/**/*.xml
+          if-no-files-found: warn
+          retention-days: 7
+
+  infrastructure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: 1.15.8
+          terraform_wrapper: false
+      - run: terraform fmt -check -recursive infrastructure/terraform
+      - name: Validate bootstrap (without AWS credentials)
+        working-directory: infrastructure/terraform/bootstrap
+        run: terraform init -backend=false -input=false && terraform validate
+      - name: Validate and simulate campaign (no AWS calls)
+        working-directory: infrastructure/terraform/campaign
+        run: terraform init -backend=false -input=false && terraform validate && terraform test
+      - name: Validate the operator bootstrap (no AWS calls)
+        working-directory: infrastructure/terraform/operator
+        run: terraform init -backend=false -input=false && terraform validate && terraform test
+      - name: Check deployment safeguards
+        run: |
+          python3 -m pip install -r scripts/deployment/requirements-test.txt
+          python3 -m unittest discover -s scripts/deployment/tests -v
+
+  production:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Exercise actual production images on a disposable local stack
+        run: python3 scripts/check_production.py --work-root "$RUNNER_TEMP/sistec-production"
+      - name: Verify migration and runtime database privileges
+        run: python3 scripts/deployment/check_database.py --work-root "$RUNNER_TEMP/sistec-production/database-roles"
+      - name: Exercise Caddy HTTPS and the Nginx cloud configuration
+        run: |
+          docker build --platform linux/amd64 -f infrastructure/deployment/Dockerfile.edge -t sistec-edge-check:local infrastructure/deployment
+          python3 scripts/deployment/check_cloud.py --work-root "$RUNNER_TEMP/sistec-production/salida/cloud-check" --gateway sistec-production-check-gateway:local --edge sistec-edge-check:local
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: production-check
+          path: ${{ runner.temp }}/sistec-production/salida/**/*.json
+          if-no-files-found: warn
+          retention-days: 7
+
+  deploy:
+    needs: [frontend, backend, infrastructure, production]
+    if: >-
+      github.repository == 'Luzugamer/FinalAppsNube' &&
+      github.ref == 'refs/heads/main' &&
+      vars.AWS_DEPLOY_ENABLED == 'true' &&
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    concurrency:
+      group: sistec-production-deploy
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Build immutable images and publish to GHCR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          registry="ghcr.io/${GITHUB_REPOSITORY,,}"
+          version="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          backend="$registry/backend:$version"
+          gateway="$registry/gateway:$version"
+          edge="$registry/edge:$version"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          docker build --platform linux/amd64 -f backend/Dockerfile.production -t "$backend" backend
+          docker build --platform linux/amd64 -f infrastructure/gateway/Dockerfile.production -t "$gateway" .
+          docker build --platform linux/amd64 -f infrastructure/deployment/Dockerfile.edge -t "$edge" infrastructure/deployment
+          # Exercise the exact image IDs that will be published, without rebuilding.
+          python3 scripts/check_production.py --work-root "$RUNNER_TEMP/release-check" --use-existing-images --backend-image "$backend" --gateway-image "$gateway"
+          python3 scripts/deployment/check_cloud.py --work-root "$RUNNER_TEMP/cloud-check" --gateway "$gateway" --edge "$edge"
+          docker push "$backend"
+          docker push "$gateway"
+          docker push "$edge"
+          python3 scripts/deployment/package_release.py --commit "$GITHUB_SHA" --backend "$backend" --gateway "$gateway" --edge "$edge" --output "$RUNNER_TEMP/release.tar.gz"
+      - name: Verify the emitted OIDC claim format without logging the token
+        run: python3 scripts/deployment/check_oidc.py
+      - uses: aws-actions/configure-aws-credentials@cabfdba3510de1431bac9dba27511d97497fc100 # v5
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-duration-seconds: 7200
+          role-session-name: sistec-${{ github.run_id }}
+          allowed-account-ids: '238913834779'
+          mask-aws-account-id: true
+      - name: Update the approved DuckDNS hostname and wait for propagation
+        if: vars.DUCKDNS_DOMAIN != ''
+        env:
+          DUCKDNS_TOKEN: ${{ secrets.DUCKDNS_TOKEN }}
+          DUCKDNS_DOMAIN: ${{ vars.DUCKDNS_DOMAIN }}
+          APP_PUBLIC_IP: ${{ vars.AWS_APP_PUBLIC_IP }}
+        run: python3 scripts/deployment/update_duckdns.py --hostname "$DUCKDNS_DOMAIN" --ipv4 "$APP_PUBLIC_IP"
+      - name: Publish verified release and wait for SSM completion
+        env:
+          ARTIFACT_BUCKET: ${{ vars.AWS_ARTIFACT_BUCKET }}
+          APP_INSTANCE: ${{ vars.AWS_APP_INSTANCE_ID }}
+          DEPLOY_DOCUMENT: ${{ vars.AWS_DEPLOY_DOCUMENT }}
+          DEPLOY_REGION: ${{ vars.AWS_REGION }}
+        run: |
+          python3 -m pip install boto3==1.42.0
+          python3 scripts/deployment/publish_release.py --archive "$RUNNER_TEMP/release.tar.gz" --bucket "$ARTIFACT_BUCKET" --commit "$GITHUB_SHA" --region "$DEPLOY_REGION" --instance "$APP_INSTANCE" --document "$DEPLOY_DOCUMENT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: release-identity-${{ github.sha }}
+          path: ${{ runner.temp }}/release.tar.json
+          retention-days: 14

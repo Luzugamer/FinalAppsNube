@@ -1,0 +1,26 @@
+{
+  "photo": [
+    "s3:GetObject",
+    "s3:PutObject",
+    "s3:DeleteObject"
+  ],
+  "download": [
+    "s3:GetObject"
+  ],
+  "upload": [
+    "s3:PutObject"
+  ],
+  "runtime_parameter": [
+    "ssm:GetParameter",
+    "ssm:PutParameter"
+  ],
+  "master_secret": [
+    "secretsmanager:GetSecretValue"
+  ],
+  "command": [
+    "ssm:SendCommand"
+  ],
+  "command_status": [
+    "ssm:GetCommandInvocation"
+  ]
+}

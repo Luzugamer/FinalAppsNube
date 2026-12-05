@@ -9,9 +9,11 @@ import {
 } from "lucide-react";
 
 import { AuthContext } from "../context/AuthContext";
+import { useLiveStatus } from "../context/LiveContext";
 
 export function Navbar({ onMenuClick }) {
   const { user, logout } = useContext(AuthContext);
+  const liveStatus = useLiveStatus();
 
   const roleName = String(user?.rol || "USUARIO").toUpperCase();
   const displayName = user?.nombre || "Usuario";
@@ -45,6 +47,10 @@ export function Navbar({ onMenuClick }) {
 
         {/* Right */}
         <div className="flex items-center gap-2">
+          <span className="hidden items-center gap-1.5 text-xs text-slate-500 sm:inline-flex" role="status">
+            <span className={`h-2 w-2 rounded-full ${liveStatus === "connected" ? "bg-emerald-500" : "bg-amber-400"}`} />
+            {liveStatus === "connected" ? "En vivo" : liveStatus === "offline" ? "Sin conexión" : liveStatus === "paused" ? "En pausa" : "Conectando..."}
+          </span>
           <button className="relative rounded-xl p-2.5 text-slate-500 hover:bg-slate-100">
             <Bell className="h-5 w-5" />
             <span className="absolute right-2 top-2 h-2 w-2 rounded-full border-2 border-white bg-red-500" />

@@ -1,0 +1,53 @@
+# Disposable local verification only; scripts/check_production.py supplies all values.
+services:
+  postgres-check:
+    image: postgres:16-alpine
+    # Only this disposable fixture uses a generated, self-signed test CA.
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        cp /run/tls/privkey.pem /tmp/postgres-test.key
+        chown postgres:postgres /tmp/postgres-test.key
+        chmod 600 /tmp/postgres-test.key
+        exec docker-entrypoint.sh postgres -c sistec.environment=test -c ssl=on -c ssl_cert_file=/run/tls/fullchain.pem -c ssl_key_file=/tmp/postgres-test.key
+    labels: {com.sistec.production-check: "true"}
+    environment:
+      POSTGRES_DB: sistec_production_check
+      POSTGRES_USER: fixture_admin
+      POSTGRES_PASSWORD: ${CHECK_DB_PASSWORD:?Use scripts/check_production.py}
+    tmpfs: [/var/lib/postgresql/data]
+    volumes:
+      - ${TLS_CERTIFICATE_FILE:?Use scripts/check_production.py}:/run/tls/fullchain.pem:ro
+      - ${TLS_PRIVATE_KEY_FILE:?Use scripts/check_production.py}:/run/tls/privkey.pem:ro
+    networks:
+      default: {aliases: [postgres-wrong-name]}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fixture_admin -d sistec_production_check"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  initialize:
+    labels: {com.sistec.production-check: "true"}
+    volumes:
+      - ${TLS_CERTIFICATE_FILE:?Use scripts/check_production.py}:/run/postgres-test-ca/ca.pem:ro
+  backend:
+    restart: "no"
+    labels: {com.sistec.production-check: "true"}
+    volumes:
+      - ${TLS_CERTIFICATE_FILE:?Use scripts/check_production.py}:/run/postgres-test-ca/ca.pem:ro
+      - ${CHECK_WRONG_CA_FILE:?Use scripts/check_production.py}:/run/postgres-test-ca/untrusted.pem:ro
+  gateway:
+    restart: "no"
+    labels: {com.sistec.production-check: "true"}
+  redis:
+    restart: "no"
+    labels: {com.sistec.production-check: "true"}
+volumes:
+  production_photographs:
+    labels: {com.sistec.production-check: "true"}
+networks:
+  default:
+    labels: {com.sistec.production-check: "true"}
+  proxy:
+    labels: {com.sistec.production-check: "true"}

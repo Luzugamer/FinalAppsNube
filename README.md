@@ -2,6 +2,11 @@
 
 Plataforma empresarial SaaS Multi-Empresa desarrollada bajo arquitectura modular con **FastAPI**, **PostgreSQL**, **React (Vite, Tailwind CSS)** y **Docker**.
 
+La preparación de AWS con RDS, S3, HTTPS mediante Caddy, Terraform y GitHub Actions
+está descrita en [infrastructure/terraform/README.md](infrastructure/terraform/README.md).
+Las cuentas de demostración indicadas abajo corresponden al entorno local;
+el despliegue de AWS crea un superadministrador con una contraseña privada generada.
+
 ---
 
 ## 🔑 Credenciales por Defecto (Semilla Inicial)

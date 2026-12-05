@@ -2,6 +2,8 @@ from pydantic import BaseModel, EmailStr
 from typing import Optional, Dict, Any
 
 class Token(BaseModel):
+    mfa_required: bool = False
+    mfa_verified: bool = False
     access_token: str
     token_type: str
     user_id: int

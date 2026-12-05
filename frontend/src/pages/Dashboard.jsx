@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useState } from "react";
+import React, { useContext, useEffect, useRef, useState } from "react";
 import {
   Users,
   Wrench,
@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { AuthContext } from "../context/AuthContext";
 import api from "../services/api";
+import { useLiveRefresh } from "../context/LiveContext";
 
 export function Dashboard() {
   const { user } = useContext(AuthContext);
@@ -18,23 +19,36 @@ export function Dashboard() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const version = useRef(0);
 
   const role = String(user?.rol || "USUARIO").toUpperCase();
   const nombre = user?.nombre || user?.email || "Usuario";
+  useLiveRefresh(["dashboard"], async () => {
+    const current = ++version.current;
+    try {
+      const response = await api.get("/dashboard/stats");
+      if (current === version.current) { setData(response.data); setError(""); setLoading(false); }
+    } catch {
+      if (current === version.current && !data) setError("No se pudo cargar la información del dashboard.");
+    } finally {
+      if (current === version.current) setLoading(false);
+    }
+  });
 
   useEffect(() => {
     const cargarDashboard = async () => {
+      const current = ++version.current;
       try {
         const response = await api.get("/dashboard/stats");
-        setData(response.data);
+        if (current === version.current) setData(response.data);
       } catch (err) {
         console.error(err);
-        setError(
+        if (current === version.current) setError(
           err.response?.data?.detail ||
           "No se pudo cargar la información del dashboard."
         );
       } finally {
-        setLoading(false);
+        if (current === version.current) setLoading(false);
       }
     };
 

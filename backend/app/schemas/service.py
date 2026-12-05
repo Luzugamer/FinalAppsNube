@@ -2,6 +2,7 @@ from datetime import datetime
 from typing import List, Optional
 
 from pydantic import BaseModel, ConfigDict
+from app.schemas.numeric import ConsumptionQuantity, NonnegativeAmount
 
 from app.models.service import ServiceStatus
 from app.schemas.service_item import ServiceItemResponse
@@ -19,19 +20,19 @@ class ServiceBase(BaseModel):
 class ServiceCreate(ServiceBase):
     empresa_id: Optional[int] = None
     usuario_responsable_id: Optional[int] = None
-    monto: Optional[float] = 0.00
+    monto: Optional[NonnegativeAmount] = 0.00
 
 
 class ServiceUpdateStatus(BaseModel):
     estado: ServiceStatus
     diagnostico: Optional[str] = None
-    monto: Optional[float] = None
+    monto: Optional[NonnegativeAmount] = None
     imagen_url: Optional[str] = None
 
 
 class AddProductToService(BaseModel):
     producto_id: int
-    cantidad: int
+    cantidad: ConsumptionQuantity
 
 
 class ServiceResponse(ServiceBase):

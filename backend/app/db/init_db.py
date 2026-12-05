@@ -6,11 +6,13 @@ from app.models.role import Role
 from app.models.user import User
 from app.models.product import Product
 from app.core.security import get_password_hash
+from app.db.seed_sequences import align_seed_sequence
 
 def init_db():
     db: Session = SessionLocal()
 
     try:
+        align_seed_sequence(db, "roles")
         # ROLES
         roles = ["SUPERADMIN", "ADMIN", "TECNICO", "VENDEDOR"]
         role_objs = {}
@@ -33,6 +35,7 @@ def init_db():
                     raise RuntimeError("Configure BOOTSTRAP_SUPERADMIN_EMAIL y BOOTSTRAP_SUPERADMIN_PASSWORD para la instalación inicial")
                 if db.query(User).filter(User.email == email).first():
                     raise RuntimeError("El correo del superadministrador inicial ya pertenece a otro usuario")
+                align_seed_sequence(db, "users")
                 db.add(User(
                     empresa_id=None,
                     nombre="Superadministrador",
@@ -61,13 +64,8 @@ def init_db():
             db.commit()
             db.refresh(demo_company)
 
-        # Reset Postgres sequence for companies id
-        try:
-            from sqlalchemy import text
-            db.execute(text("SELECT setval('companies_id_seq', (SELECT COALESCE(MAX(id), 1) FROM companies))"))
-            db.commit()
-        except Exception:
-            pass
+        align_seed_sequence(db, "companies")
+        db.commit()
 
         # SUPERADMIN (Global SaaS Owner)
         superadmin = db.query(User).filter(User.email == "superadmin@sistec.com").first()
@@ -175,15 +173,9 @@ def init_db():
                 )
             )
 
-        try:
-            from sqlalchemy import text
-            db.execute(text("SELECT setval('users_id_seq', (SELECT COALESCE(MAX(id), 1) FROM users))"))
-            db.execute(text("SELECT setval('roles_id_seq', (SELECT COALESCE(MAX(id), 1) FROM roles))"))
-            db.execute(text("SELECT setval('licenses_id_seq', (SELECT COALESCE(MAX(id), 1) FROM licenses))"))
-            db.commit()
-        except Exception:
-            pass
-
+        # Pending default records are flushed by commit after restored IDs are aligned.
+        for table in ("users", "roles", "licenses"):
+            align_seed_sequence(db, table)
         db.commit()
 
     finally:

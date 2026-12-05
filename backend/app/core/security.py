@@ -17,6 +17,11 @@ def create_access_token(
     role: str,
     empresa_id: Optional[int] = None,
     expires_delta: Optional[timedelta] = None,
+    auth_version: int = 0,
+    mfa_verified: bool = False,
+    auth_time: int | None = None,
+    proof_kind: str = "pwd",
+    password_version: str | None = None,
 ) -> str:
     if expires_delta:
         expire = datetime.now(timezone.utc) + expires_delta
@@ -28,6 +33,13 @@ def create_access_token(
         "sub": str(subject),
         "role": role,
         "empresa_id": empresa_id,
+        "token_use": "access",
+        "ver": auth_version,
+        "mfa": mfa_verified,
+        "auth_time": auth_time if auth_time is not None else int(datetime.now(timezone.utc).timestamp()),
+        "amr": proof_kind,
     }
+    if password_version is not None:
+        to_encode["pv"] = password_version
     encoded_jwt = jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
     return encoded_jwt

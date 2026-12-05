@@ -29,3 +29,14 @@ Thumbs.db
 tmp/
 k6-sistec.zip
 backend/static/uploads/
+
+# Terraform state, private inputs and deployment bundles
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.auto.tfvars.json
+backend.hcl
+!*.tfvars.example
+release.tar.gz

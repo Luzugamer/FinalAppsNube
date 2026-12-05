@@ -1,0 +1,148 @@
+# Standalone production configuration. PostgreSQL is supplied through DATABASE_URL.
+# Initialize explicitly before `up`; serving replicas never run migrations or seed data.
+x-logging: &logging
+  driver: json-file
+  options: {max-size: 10m, max-file: "3", mode: non-blocking, max-buffer-size: 4m}
+
+x-backend: &backend
+  image: ${BACKEND_IMAGE:-sistec-backend:production}
+  build: {context: ./backend, dockerfile: Dockerfile.production}
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs: ["/tmp:uid=10001,gid=10001,mode=0700,size=128m"]
+  logging: *logging
+  mem_limit: 512m
+  environment: &environment
+    APP_ENV: production
+    SISTEC_ENV_FILE: ""
+    DB_STARTUP_MODE: verify
+    DATABASE_URL: ${DATABASE_URL:?Configure the PostgreSQL endpoint}
+    DB_SSL_MODE: ${DB_SSL_MODE:-verify-full}
+    DB_SSL_ROOT_CERT_FILE: ${DB_SSL_ROOT_CERT_FILE:-/etc/ssl/certs/rds-global-bundle.pem}
+    DB_CONNECT_TIMEOUT_SECONDS: ${DB_CONNECT_TIMEOUT_SECONDS:-5}
+    DB_POOL_SIZE: "5"
+    DB_MAX_OVERFLOW: "5"
+    PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?Configure the public HTTPS origin}
+    CORS_ORIGINS: ${PUBLIC_ORIGIN:?Configure the public HTTPS origin}
+    SECRET_KEY: ${SECRET_KEY:?Configure a production JWT key}
+    MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:?Configure the persistent MFA encryption key}
+    REDIS_URL: redis://redis:6379/0
+    REDIS_PASSWORD: ${REDIS_PASSWORD:?Configure Redis authentication}
+    REDIS_NAMESPACE: ${REDIS_NAMESPACE:-production}
+    FORWARDED_ALLOW_IPS: ${PRODUCTION_PROXY_PREFIX:-172.29.244}.2
+    STATIC_DIR: /app/static
+    PHOTO_STORAGE_BACKEND: ${PHOTO_STORAGE_BACKEND:-s3}
+    S3_PHOTO_BUCKET: ${S3_PHOTO_BUCKET:-}
+    S3_REGION: ${S3_REGION:-}
+    S3_PHOTO_PREFIX: ${S3_PHOTO_PREFIX:-photographs}
+    S3_SIGNED_URL_SECONDS: ${S3_SIGNED_URL_SECONDS:-300}
+    SEED_DEMO_DATA: "false"
+    METRICS_TOKEN: ${SISTEC_METRICS_TOKEN:-}
+    LOG_INGEST_URL: ${SISTEC_LOG_INGEST_URL:-}
+    LOG_INGEST_TOKEN: ${SISTEC_LOG_INGEST_TOKEN:-}
+
+services:
+  initialize:
+    <<: *backend
+    profiles: [initialize]
+    restart: "no"
+    command: ["python", "-m", "app.production", "initialize"]
+    environment:
+      <<: *environment
+      DATABASE_URL: ${MIGRATION_DATABASE_URL:-${DATABASE_URL:?Configure the PostgreSQL endpoint}}
+      APPLICATION_DATABASE_URL: ${DATABASE_URL:?Configure the PostgreSQL endpoint}
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-false}
+      BOOTSTRAP_SUPERADMIN_EMAIL: ${BOOTSTRAP_SUPERADMIN_EMAIL:-}
+      BOOTSTRAP_SUPERADMIN_PASSWORD: ${BOOTSTRAP_SUPERADMIN_PASSWORD:-}
+    networks: [default]
+
+  backend:
+    <<: *backend
+    restart: unless-stopped
+    deploy: {replicas: 2}
+    command: ["python", "-m", "app.production", "serve", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--timeout-graceful-shutdown", "20"]
+    expose: ["8000"]
+    networks: [default, proxy]
+    volumes: [production_photographs:/app/static/uploads]
+    depends_on:
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--max-time", "3", "http://127.0.0.1:8000/health/ready"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+      start_period: 15s
+
+  redis:
+    image: redis:7.4.7-alpine
+    user: redis
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: ["/data:uid=999,gid=1000,mode=0700,size=16m"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Configure Redis authentication}
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?Configure Redis authentication}
+    command: ["sh", "-c", 'exec redis-server --requirepass "$$REDIS_PASSWORD" --save "" --appendonly no --maxmemory 128mb --maxmemory-policy noeviction']
+    networks: [default]
+    logging: *logging
+    mem_limit: 192m
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  gateway:
+    image: ${GATEWAY_IMAGE:-sistec-gateway:production}
+    build: {context: ., dockerfile: infrastructure/gateway/Dockerfile.production}
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?Configure the public HTTPS origin}
+      NGINX_ENVSUBST_FILTER: PUBLIC_ORIGIN
+    tmpfs:
+      - /tmp:uid=101,gid=101,mode=0700,size=64m
+      - /etc/nginx/conf.d:uid=101,gid=101,mode=0700,size=1m
+    volumes:
+      - type: bind
+        source: ${TLS_CERTIFICATE_FILE:?Configure the TLS certificate file}
+        target: /run/tls/fullchain.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${TLS_PRIVATE_KEY_FILE:?Configure the TLS private key file}
+        target: /run/tls/privkey.pem
+        read_only: true
+        bind: {create_host_path: false}
+    ports:
+      - "${PUBLIC_BIND_ADDRESS:-0.0.0.0}:${HTTP_PORT:-80}:8080"
+      - "${PUBLIC_BIND_ADDRESS:-0.0.0.0}:${HTTPS_PORT:-443}:8443"
+    networks:
+      proxy: {ipv4_address: "${PRODUCTION_PROXY_PREFIX:-172.29.244}.2"}
+    depends_on:
+      backend: {condition: service_healthy}
+    logging: *logging
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/gateway/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  production_photographs:
+
+networks:
+  # External PostgreSQL must remain reachable; this network is not marked internal.
+  default:
+  proxy:
+    ipam:
+      config: [{subnet: "${PRODUCTION_PROXY_PREFIX:-172.29.244}.0/24", ip_range: "${PRODUCTION_PROXY_PREFIX:-172.29.244}.128/25"}]

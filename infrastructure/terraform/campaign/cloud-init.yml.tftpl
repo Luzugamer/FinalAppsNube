@@ -1,0 +1,31 @@
+#cloud-config
+package_update: true
+packages:
+  - docker.io
+  - docker-compose-v2
+  - python3-boto3
+  - python3-psycopg2
+  - postgresql-client-16
+  - curl
+  - ca-certificates
+write_files:
+  - path: /etc/sistec/infrastructure.json
+    permissions: '0600'
+    encoding: b64
+    content: ${config}
+  - path: /opt/sistec/agent/common.py
+    permissions: '0600'
+    encoding: b64
+    content: ${common}
+  - path: /opt/sistec/agent/deploy.py
+    permissions: '0700'
+    encoding: b64
+    content: ${agent}
+  - path: /etc/docker/daemon.json
+    permissions: '0644'
+    content: |
+      {"log-driver":"json-file","log-opts":{"max-size":"10m","max-file":"3"},"live-restore":true}
+runcmd:
+  - [bash, -c, 'set -e; install -d -m 0700 /var/lib/sistec; install -d -m 0755 /etc/sistec; curl --fail --silent --show-error --retry 5 https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem -o /etc/sistec/rds-global-bundle.pem; chmod 0644 /etc/sistec/rds-global-bundle.pem']
+  - [systemctl, enable, --now, docker]
+  - [bash, -c, 'if ! snap list amazon-ssm-agent >/dev/null 2>&1; then snap install amazon-ssm-agent --classic; fi; snap start amazon-ssm-agent']

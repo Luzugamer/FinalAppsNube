@@ -1,0 +1,28 @@
+groups:
+  - name: sistec
+    rules:
+      - alert: SistecApiUnavailable
+        expr: up{job="sistec-api"} == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations: {summary: "Prometheus no puede consultar la API"}
+      - alert: SistecHighErrorRate
+        expr: sum(rate(sistec_http_requests_total{status=~"5.."}[5m])) / clamp_min(sum(rate(sistec_http_requests_total[5m])), 0.001) > 0.05
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "Más del 5% de las respuestas son errores 5xx"}
+      - alert: SistecHighLatency
+        expr: histogram_quantile(0.95, sum by(le) (rate(sistec_http_request_duration_seconds_bucket[5m]))) > 2
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "El p95 de la API supera dos segundos"}
+      - alert: SistecLowMemory
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.15
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "La VM dispone de menos del 15% de memoria"}
+      - alert: SistecLogDeliveryLoss
+        expr: sum(increase(sistec_log_events_dropped_total[5m])) > 0
+        for: 1m
+        labels: {severity: warning}
+        annotations: {summary: "Hay eventos de stdout que no llegaron a Logstash"}

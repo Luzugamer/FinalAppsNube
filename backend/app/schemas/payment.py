@@ -1,13 +1,14 @@
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
+from app.schemas.numeric import PositiveAmount
 
 from app.models.payment import PaymentMethod, PaymentStatus
 
 
 class PaymentCreate(BaseModel):
     servicio_id: int
-    monto: float = Field(gt=0)
+    monto: PositiveAmount
     metodo_pago: PaymentMethod
 
 

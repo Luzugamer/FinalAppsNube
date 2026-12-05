@@ -1,0 +1,2 @@
+# Intentionally empty: local.ps1 supplies explicit environment variables.
+# Passing this file prevents Docker Compose from loading the root .env.
