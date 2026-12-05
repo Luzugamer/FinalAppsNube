@@ -191,7 +191,13 @@ if ($elkSelected) { $composeBase += @('-f', (Join-Path $projectRoot 'compose.elk
 
 function Invoke-LocalCompose {
     param([string]$Project, [string[]]$Arguments)
-    & docker @composeBase -p $Project @Arguments
+    if ($Arguments.Count -ge 2 -and $Arguments[0] -eq '--profile' -and $Arguments[1] -eq '*') {
+        # On Unix, splatted wildcards expand to filenames. Keep this profile literal.
+        $remainingArguments = @($Arguments | Select-Object -Skip 2)
+        & docker @composeBase -p $Project --profile '*' @remainingArguments
+    } else {
+        & docker @composeBase -p $Project @Arguments
+    }
     if ($LASTEXITCODE -ne 0) { throw "Docker Compose termino con codigo $LASTEXITCODE." }
 }
 
