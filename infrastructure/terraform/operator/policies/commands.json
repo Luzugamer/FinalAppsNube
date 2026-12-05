@@ -12,7 +12,9 @@
         "ssm:GetDocument",
         "ssm:ListTagsForResource",
         "ssm:ModifyDocumentPermission",
-        "ssm:RemoveTagsFromResource"
+        "ssm:RemoveTagsFromResource",
+        "ssm:UpdateDocument",
+        "ssm:UpdateDocumentDefaultVersion"
       ],
       "Resource": "arn:aws:ssm:us-east-1:238913834779:document/sistec-campaign-deploy",
       "Condition": {
