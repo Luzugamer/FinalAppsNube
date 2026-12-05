@@ -36,12 +36,13 @@ def documents(baseline: dict) -> dict:
     tagged = {"StringEquals": {"aws:RequestedRegion": REGION, "ec2:ResourceTag/Project": NAME}}
     creating = {"StringEquals": {"aws:RequestedRegion": REGION, "aws:RequestTag/Project": NAME}}
     # Keep optional provider branches out of the campaign's write permissions.
-    ec2_reads = selected("ec2:Describe") + ["ec2:DescribeAvailabilityZones"]
+    # Standalone VPC rule resources use the newer rule-level read API.
+    ec2_reads = sorted(set(selected("ec2:Describe") + ["ec2:DescribeAvailabilityZones", "ec2:DescribeSecurityGroupRules"]))
     # Routes do not support request tags; authorize them on the tagged route table.
     ec2_creates = [a for a in selected("ec2:Create") if a not in {"ec2:CreateTags", "ec2:CreateRoute"}] + ["ec2:AllocateAddress"]
     special = set(ec2_reads + ec2_creates + ["ec2:CreateTags", "ec2:DeleteTags", "ec2:RunInstances", "ec2:AllocateAddress"])
     ec2_changes = [a for a in selected("ec2:") if a not in special and a != "ec2:GetPasswordData"]
-    # Route association permissions are evaluated against the route table.
+    # Route associations authorize both the table and its existing subnet.
     if "ec2:AssociateRouteTable" in ec2_changes:
         ec2_changes.remove("ec2:AssociateRouteTable")
     iam_reads = [a for a in selected("iam:") if a.split(":")[1].startswith(("Get", "List"))
@@ -69,7 +70,8 @@ def documents(baseline: dict) -> dict:
             allow("CreateWithinProjectVpc", [a for a in ec2_creates if a in {
                 "ec2:CreateSubnet", "ec2:CreateSecurityGroup", "ec2:CreateRouteTable"}], ec2 + "vpc/*", tagged),
             allow("ConfigureProjectCompute", ec2_changes, ec2 + "*/*", tagged),
-            allow("AssociateProjectRoutes", ["ec2:AssociateRouteTable"], ec2 + "route-table/*", tagged),
+            allow("CreateTaggedSecurityGroupRules", ["ec2:AuthorizeSecurityGroupIngress", "ec2:AuthorizeSecurityGroupEgress"], ec2 + "security-group-rule/*", creating),
+            allow("AssociateProjectRoutes", ["ec2:AssociateRouteTable"], [ec2 + "route-table/*", ec2 + "subnet/*"], tagged),
             allow("TagDuringCreation", ["ec2:CreateTags"], ec2 + "*/*", {"StringEquals": {"aws:RequestedRegion": REGION}, "Null": {"ec2:CreateAction": "false"}}),
             allow("UpdateProjectTags", ["ec2:CreateTags", "ec2:DeleteTags"], ec2 + "*/*", tagged),
             allow("LaunchProjectInstances", ["ec2:RunInstances"], [ec2 + "instance/*", ec2 + "volume/*"], creating),

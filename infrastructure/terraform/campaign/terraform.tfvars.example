@@ -5,3 +5,6 @@ route53_zone_id   = "" # Existing zone only; otherwise create the A record exter
 create_generator  = true
 monitoring        = true
 protect_database  = true
+backup_retention_days = 1 # Current Free plan rejects the former three-day retention.
+generator_instance_type = "c7i-flex.large" # 2 vCPU / 4 GiB, eligible on this account's Free plan.
+db_instance_class       = "db.t4g.micro"   # Free plan supports micro RDS classes (1 GiB RAM).

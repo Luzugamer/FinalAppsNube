@@ -31,6 +31,10 @@ run "safe_campaign_defaults" {
     error_message = "Deletion needs an explicit decision and a final snapshot."
   }
   assert {
+    condition     = aws_db_instance.main.backup_retention_period >= 1
+    error_message = "Automated backups must remain enabled on the Free plan."
+  }
+  assert {
     condition     = one(aws_db_parameter_group.main.parameter).value == "1" && one(aws_db_parameter_group.main.parameter).apply_method == "pending-reboot"
     error_message = "TLS must be required from first boot without perpetual RDS default-parameter drift."
   }
@@ -41,6 +45,10 @@ run "safe_campaign_defaults" {
   assert {
     condition     = length(aws_instance.generator) == 1 && aws_instance.app.metadata_options[0].http_tokens == "required" && aws_instance.app.metadata_options[0].http_put_response_hop_limit == 2
     error_message = "Separate generator and IMDSv2-compatible containers are required."
+  }
+  assert {
+    condition     = aws_instance.generator[0].instance_type == "c7i-flex.large" && aws_db_instance.main.instance_class == "db.t4g.micro"
+    error_message = "The default campaign must use the verified Free plan alternatives."
   }
   assert {
     condition     = alltrue([for bucket in aws_s3_bucket_public_access_block.data : bucket.block_public_acls && bucket.block_public_policy])
@@ -80,4 +88,9 @@ run "reject_root_credentials" {
     values = { arn = "arn:aws:iam::123456789012:root", account_id = "123456789012" }
   }
   expect_failures = [data.aws_caller_identity.execution]
+}
+run "reject_disabled_backups" {
+  command = plan
+  variables { backup_retention_days = 0 }
+  expect_failures = [var.backup_retention_days]
 }

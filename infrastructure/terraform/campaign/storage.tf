@@ -73,7 +73,7 @@ resource "aws_db_instance" "main" {
   vpc_security_group_ids      = [aws_security_group.database.id]
   publicly_accessible         = false
   multi_az                    = false
-  backup_retention_period     = 3
+  backup_retention_period     = var.backup_retention_days
   auto_minor_version_upgrade  = true
   deletion_protection         = var.protect_database
   skip_final_snapshot         = var.skip_final_snapshot

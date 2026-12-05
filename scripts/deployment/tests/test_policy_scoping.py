@@ -38,3 +38,16 @@ class ProvisioningScopeTests(unittest.TestCase):
         self.assertNotIn("s3:GetObject", buckets["Action"])
         self.assertEqual(len(buckets["Resource"]), 2)
         self.assertTrue(all(value.startswith("arn:aws:s3:::sistec-campaign-") for value in buckets["Resource"]))
+
+    def test_new_security_group_rules_require_project_tags(self):
+        rules = self.statement("compute", "CreateTaggedSecurityGroupRules")
+        self.assertEqual(rules["Resource"], "arn:aws:ec2:us-east-1:238913834779:security-group-rule/*")
+        self.assertEqual(rules["Condition"]["StringEquals"]["aws:RequestTag/Project"], "sistec-campaign")
+        self.assertIn("ec2:DescribeSecurityGroupRules", self.statement("compute", "ReadComputeMetadata")["Action"])
+
+    def test_route_associations_require_tagged_table_and_subnet(self):
+        routes = self.statement("compute", "AssociateProjectRoutes")
+        self.assertEqual(set(routes["Resource"]), {
+            "arn:aws:ec2:us-east-1:238913834779:route-table/*",
+            "arn:aws:ec2:us-east-1:238913834779:subnet/*"})
+        self.assertEqual(routes["Condition"]["StringEquals"]["ec2:ResourceTag/Project"], "sistec-campaign")

@@ -7,6 +7,7 @@
       "Action": [
         "ec2:DescribeAddresses",
         "ec2:DescribeAddressesAttribute",
+        "ec2:DescribeAvailabilityZones",
         "ec2:DescribeIamInstanceProfileAssociations",
         "ec2:DescribeImages",
         "ec2:DescribeInstanceAttribute",
@@ -19,6 +20,7 @@
         "ec2:DescribeNetworkAcls",
         "ec2:DescribeNetworkInterfaces",
         "ec2:DescribeRouteTables",
+        "ec2:DescribeSecurityGroupRules",
         "ec2:DescribeSecurityGroups",
         "ec2:DescribeSpotInstanceRequests",
         "ec2:DescribeSubnets",
@@ -26,8 +28,7 @@
         "ec2:DescribeVolumes",
         "ec2:DescribeVolumesModifications",
         "ec2:DescribeVpcAttribute",
-        "ec2:DescribeVpcs",
-        "ec2:DescribeAvailabilityZones"
+        "ec2:DescribeVpcs"
       ],
       "Resource": "*",
       "Condition": {
@@ -117,12 +118,30 @@
       }
     },
     {
+      "Sid": "CreateTaggedSecurityGroupRules",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:AuthorizeSecurityGroupIngress",
+        "ec2:AuthorizeSecurityGroupEgress"
+      ],
+      "Resource": "arn:aws:ec2:us-east-1:238913834779:security-group-rule/*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "us-east-1",
+          "aws:RequestTag/Project": "sistec-campaign"
+        }
+      }
+    },
+    {
       "Sid": "AssociateProjectRoutes",
       "Effect": "Allow",
       "Action": [
         "ec2:AssociateRouteTable"
       ],
-      "Resource": "arn:aws:ec2:us-east-1:238913834779:route-table/*",
+      "Resource": [
+        "arn:aws:ec2:us-east-1:238913834779:route-table/*",
+        "arn:aws:ec2:us-east-1:238913834779:subnet/*"
+      ],
       "Condition": {
         "StringEquals": {
           "aws:RequestedRegion": "us-east-1",

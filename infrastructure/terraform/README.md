@@ -9,18 +9,27 @@ recursos ni publica cambios. No ejecutar `apply` hasta revisar el plan real.
 - EC2 de aplicación: `m7i-flex.large`, 40 GiB gp3 cifrados; Caddy gestiona HTTPS,
   Nginx sirve React y balancea dos FastAPI. Redis y el perfil Prometheus/Grafana
   permanecen en esa VM. ELK no forma parte de la versión de AWS.
-- RDS PostgreSQL 16 privado, Single-AZ, `db.t4g.medium`, 20 GiB gp3 cifrados,
-  crecimiento limitado a 40 GiB y respaldo automático de tres días.
+- RDS PostgreSQL 16 privado, Single-AZ, `db.t4g.micro` (2 vCPU, 1 GiB RAM), 20 GiB gp3 cifrados,
+  crecimiento limitado a 40 GiB y respaldo automático de un día, compatible con
+  la restricción del plan gratuito actual. `backup_retention_days` permite ampliar
+  la retención cuando el plan de la cuenta lo admita; no admite desactivar respaldos.
 - S3 privado: fotografías y un bucket separado para versiones y respaldos previos
   a migraciones. Se conserva la excepción existente de enlaces públicos de fotos:
   la aplicación entrega enlaces temporales al objeto privado.
-- EC2 independiente `t3.medium`, 20 GiB, reservada para un generador de carga.
+- EC2 independiente `c7i-flex.large` (2 vCPU, 4 GiB RAM), 20 GiB, reservada para un generador de carga.
   Este cambio no instala ni ejecuta pruebas k6.
+
 - Red propia con dos subredes públicas y dos privadas para RDS; sin NAT Gateway,
   ALB, ElastiCache, ECR ni Kubernetes. Las EC2 necesitan salida a Internet.
 - Entrada pública solo 80/443; PostgreSQL solo acepta al SG de aplicación.
   Administración mediante Systems Manager, sin abrir SSH. Grafana/Prometheus
   permanecen en loopback y pueden consultarse por port forwarding de SSM.
+
+La cuenta actual está en **Free plan**. AWS rechazó `t3.medium` y
+`db.t4g.medium`; los valores anteriores conservan la capacidad de la VM de pruebas
+y reducen la memoria de RDS de 4 a 1 GiB. Las futuras mediciones de capacidad deben
+registrar esa diferencia. No se cambia automáticamente la cuenta a Paid plan.
+Las clases siguen siendo configurables para una campaña con mayor capacidad.
 
 ## DNS gratuito y HTTPS
 

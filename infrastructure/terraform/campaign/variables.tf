@@ -43,8 +43,8 @@ variable "route53_zone_id" {
   description = "Optional existing public hosted zone ID. Empty means DNS is managed externally."
 }
 variable "app_instance_type" { default = "m7i-flex.large" }
-variable "generator_instance_type" { default = "t3.medium" }
-variable "db_instance_class" { default = "db.t4g.medium" }
+variable "generator_instance_type" { default = "c7i-flex.large" }
+variable "db_instance_class" { default = "db.t4g.micro" }
 variable "create_generator" { default = true }
 variable "protect_database" { default = true }
 variable "skip_final_snapshot" {
@@ -53,6 +53,15 @@ variable "skip_final_snapshot" {
   description = "Only set true during an explicitly approved disposable-data teardown."
 }
 variable "monitoring" { default = true }
+variable "backup_retention_days" {
+  type        = number
+  default     = 1
+  description = "Keep automated backups enabled; one day supports the current AWS Free plan."
+  validation {
+    condition     = var.backup_retention_days >= 1 && var.backup_retention_days <= 35 && floor(var.backup_retention_days) == var.backup_retention_days
+    error_message = "Automated backups must retain 1-35 complete days."
+  }
+}
 variable "github_repository" {
   type    = string
   default = "Luzugamer/FinalAppsNube"
