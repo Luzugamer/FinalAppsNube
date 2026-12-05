@@ -129,6 +129,32 @@ No se otorga a GitHub permiso de administrador ni `terraform apply`; un cambio d
 infraestructura requiere un plan revisado del operador. No se altera una VM
 existente ni se importa infraestructura por suposición.
 
+### Comprobación de la base de administración
+
+El bootstrap se aplica y vuelve a planificar hasta obtener cero cambios. Comprobar
+en AWS el versionado, cifrado, bloqueo de acceso público y denegación de HTTP del
+bucket. El bloqueo de Terraform usa el objeto `.tflock`; no es S3 Object Lock ni
+una política de retención de objetos.
+
+Antes de crear la aplicación puede prepararse únicamente
+`aws_iam_role.github_deploy` mediante un plan dirigido revisado de `campaign/`.
+Esta separación inicial es excepcional: guarda el rol en el estado remoto de la
+campaña, pero deja pendientes la red, las instancias, RDS, buckets de aplicación
+y las políticas de despliegue. La siguiente etapa debe revisar un plan completo,
+sin `-target`; un plan dirigido sin cambios no significa que toda la campaña esté
+instalada. El rol conserva su límite de permisos y todavía no tiene políticas
+de despliegue adjuntas.
+
+Configurar `AWS_REGION` y `AWS_DEPLOY_ROLE_ARN` en las variables del repositorio y
+ejecutar manualmente **Verify AWS foundation** desde `main`. Comprueba los claims
+OIDC y la identidad real de STS; no despliega ni accede al estado de Terraform.
+Mantener `AWS_DEPLOY_ENABLED=false`. El workflow de despliegue permanece separado.
+
+Conservar los estados administrativos locales de `bootstrap/` y `operator/`
+fuera del repositorio y respaldarlos cifrados en el prefijo `sistec/admin-backups/`
+del bucket de estado. El rol de campaña solo tiene acceso a su propio estado y
+lock, y el rol de GitHub no tiene acceso a esos estados o respaldos.
+
 ## GitHub Actions
 
 El workflow `.github/workflows/ci.yml` se ejecuta al subir a `main`, en pull
