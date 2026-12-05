@@ -42,6 +42,11 @@ def check(work: Path, gateway: str, edge: str) -> None:
     caddyfile.write_text(config)
     caddyfile.chmod(0o644)
     checks = {}
+    overlay = json.loads(command("compose", "-f", str(ROOT / "infrastructure/deployment/compose.aws.yml"),
+                                 "config", "--no-consistency", "--no-interpolate", "--format", "json"))
+    edge_tmpfs = overlay["services"]["edge"]["tmpfs"]
+    if len(edge_tmpfs) != 1 or not edge_tmpfs[0].startswith("/tmp:"):
+        raise RuntimeError("The actual cloud overlay must declare one absolute edge tmpfs mount")
     fixture = '''import http.server,json,socket
 class Handler(http.server.BaseHTTPRequestHandler):
  def do_GET(self):
@@ -68,7 +73,7 @@ http.server.ThreadingHTTPServer(('0.0.0.0',8000),Handler).serve_forever()
               "-e", "PUBLIC_ORIGIN=https://localhost", "-e", "PRODUCTION_PROXY_PREFIX=172.29.246",
               "-e", "NGINX_ENVSUBST_FILTER=PUBLIC_ORIGIN|PRODUCTION_PROXY_PREFIX",
               "-e", "NGINX_ENVSUBST_TEMPLATE_DIR=/etc/nginx/cloud-templates", gateway)
-        edge_id = start("edge", "--ip", "172.29.246.3", "--read-only", "--cap-drop", "ALL", "--tmpfs", "/tmp:uid=1000,gid=1000,mode=0700",
+        edge_id = start("edge", "--ip", "172.29.246.3", "--read-only", "--cap-drop", "ALL", "--tmpfs", edge_tmpfs[0],
                         "--mount", "type=volume,target=/data", "--mount", "type=volume,target=/config",
                         "--mount", f"type=bind,source={caddyfile},target=/etc/caddy/Caddyfile,readonly",
                         "-p", f"127.0.0.1:{http}:8080", "-p", f"127.0.0.1:{https}:8443", edge)

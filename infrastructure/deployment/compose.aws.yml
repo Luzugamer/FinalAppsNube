@@ -21,7 +21,7 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    tmpfs: [/tmp:uid=1000,gid=1000,mode=0700,size=16m]
+    tmpfs: ["/tmp:uid=1000,gid=1000,mode=0700,size=16m"]
     environment:
       SITE_DOMAIN: ${SITE_DOMAIN:?Configure the public hostname}
     volumes:
