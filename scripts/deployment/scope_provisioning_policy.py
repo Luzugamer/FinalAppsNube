@@ -37,7 +37,8 @@ def documents(baseline: dict) -> dict:
     creating = {"StringEquals": {"aws:RequestedRegion": REGION, "aws:RequestTag/Project": NAME}}
     # Keep optional provider branches out of the campaign's write permissions.
     ec2_reads = selected("ec2:Describe") + ["ec2:DescribeAvailabilityZones"]
-    ec2_creates = [a for a in selected("ec2:Create") if a != "ec2:CreateTags"] + ["ec2:AllocateAddress"]
+    # Routes do not support request tags; authorize them on the tagged route table.
+    ec2_creates = [a for a in selected("ec2:Create") if a not in {"ec2:CreateTags", "ec2:CreateRoute"}] + ["ec2:AllocateAddress"]
     special = set(ec2_reads + ec2_creates + ["ec2:CreateTags", "ec2:DeleteTags", "ec2:RunInstances", "ec2:AllocateAddress"])
     ec2_changes = [a for a in selected("ec2:") if a not in special and a != "ec2:GetPasswordData"]
     # Route association permissions are evaluated against the route table.
@@ -48,7 +49,8 @@ def documents(baseline: dict) -> dict:
     iam_roles = [a for a in selected("iam:") if a.split(":")[1].startswith(("CreateRole", "DeleteRole", "PutRolePolicy", "UpdateAssumeRolePolicy", "TagRole", "UntagRole")) and a != "iam:CreateRole"]
     iam_roles += ["iam:UpdateAssumeRolePolicy", "iam:UpdateRole", "iam:UpdateRoleDescription"]
     s3_buckets = [f"arn:aws:s3:::{NAME}-{purpose}-{ACCOUNT}-{REGION}" for purpose in ("photos", "artifacts")]
-    s3_actions = [a for a in selected("s3:") if a.split(":")[1].startswith(("Get", "List")) and "Object" not in a]
+    s3_actions = [a for a in selected("s3:") if a.split(":")[1].startswith(("Get", "List"))
+                  and ("Object" not in a or a == "s3:GetBucketObjectLockConfiguration")]
     s3_actions += [a for a in selected("s3:") if a in {
         "s3:CreateBucket", "s3:PutBucketPolicy", "s3:PutBucketPublicAccessBlock", "s3:PutBucketTagging",
         "s3:PutBucketVersioning", "s3:PutEncryptionConfiguration", "s3:PutLifecycleConfiguration"}]
@@ -62,6 +64,10 @@ def documents(baseline: dict) -> dict:
         "compute": policy([
             allow("ReadComputeMetadata", ec2_reads, "*", region),
             allow("CreateTaggedCompute", ec2_creates, ec2 + "*/*", creating),
+            # Creation evaluates the existing parent VPC separately from the new
+            # tagged subnet, security group or route table. RequestTag is absent there.
+            allow("CreateWithinProjectVpc", [a for a in ec2_creates if a in {
+                "ec2:CreateSubnet", "ec2:CreateSecurityGroup", "ec2:CreateRouteTable"}], ec2 + "vpc/*", tagged),
             allow("ConfigureProjectCompute", ec2_changes, ec2 + "*/*", tagged),
             allow("AssociateProjectRoutes", ["ec2:AssociateRouteTable"], ec2 + "route-table/*", tagged),
             allow("TagDuringCreation", ["ec2:CreateTags"], ec2 + "*/*", {"StringEquals": {"aws:RequestedRegion": REGION}, "Null": {"ec2:CreateAction": "false"}}),

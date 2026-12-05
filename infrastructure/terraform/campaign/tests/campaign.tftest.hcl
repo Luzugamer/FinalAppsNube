@@ -31,6 +31,10 @@ run "safe_campaign_defaults" {
     error_message = "Deletion needs an explicit decision and a final snapshot."
   }
   assert {
+    condition     = one(aws_db_parameter_group.main.parameter).value == "1" && one(aws_db_parameter_group.main.parameter).apply_method == "pending-reboot"
+    error_message = "TLS must be required from first boot without perpetual RDS default-parameter drift."
+  }
+  assert {
     condition     = aws_vpc_security_group_ingress_rule.postgres.from_port == 5432 && aws_vpc_security_group_ingress_rule.postgres.cidr_ipv4 == null
     error_message = "Only the application SG may reach PostgreSQL."
   }

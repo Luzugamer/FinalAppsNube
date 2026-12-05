@@ -41,7 +41,6 @@
       "Effect": "Allow",
       "Action": [
         "ec2:CreateInternetGateway",
-        "ec2:CreateRoute",
         "ec2:CreateRouteTable",
         "ec2:CreateSecurityGroup",
         "ec2:CreateSubnet",
@@ -57,6 +56,22 @@
       }
     },
     {
+      "Sid": "CreateWithinProjectVpc",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:CreateRouteTable",
+        "ec2:CreateSecurityGroup",
+        "ec2:CreateSubnet"
+      ],
+      "Resource": "arn:aws:ec2:us-east-1:238913834779:vpc/*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "us-east-1",
+          "ec2:ResourceTag/Project": "sistec-campaign"
+        }
+      }
+    },
+    {
       "Sid": "ConfigureProjectCompute",
       "Effect": "Allow",
       "Action": [
@@ -68,6 +83,7 @@
         "ec2:AttachInternetGateway",
         "ec2:AuthorizeSecurityGroupEgress",
         "ec2:AuthorizeSecurityGroupIngress",
+        "ec2:CreateRoute",
         "ec2:DisassociateIamInstanceProfile",
         "ec2:DisassociateSubnetCidrBlock",
         "ec2:EnableVgwRoutePropagation",
