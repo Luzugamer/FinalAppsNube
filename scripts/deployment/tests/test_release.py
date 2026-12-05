@@ -175,6 +175,15 @@ class DeploymentTests(unittest.TestCase):
                 if "uses" in step:
                     self.assertRegex(step["uses"], r"@[0-9a-f]{40}$")
 
+    def test_release_images_use_the_ec2_containerd_store(self):
+        value = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+        steps = value["jobs"]["deploy"]["steps"]
+        setup = next(step for step in steps if step.get("uses", "").startswith("docker/setup-docker-action@"))
+        self.assertEqual(setup["with"]["version"], "v29.1.3")
+        self.assertTrue(json.loads(setup["with"]["daemon-config"])["features"]["containerd-snapshotter"])
+        build = next(step for step in steps if "package_release.py" in step.get("run", ""))
+        self.assertLess(steps.index(setup), steps.index(build))
+
     def activation_failure(self, changed_schema):
         with tempfile.TemporaryDirectory() as temporary:
             state = Path(temporary)
